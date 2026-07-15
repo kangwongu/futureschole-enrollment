@@ -40,6 +40,12 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(ErrorCode.VALIDATION_FAILED, e.getMessage()));
     }
 
+    @ExceptionHandler(CapacityExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCapacityExceeded(CapacityExceededException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.fail(ErrorCode.CAPACITY_EXCEEDED, e.getMessage()));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream()

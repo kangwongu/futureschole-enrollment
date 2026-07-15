@@ -5,5 +5,6 @@ public enum ErrorCode {
     ENTITY_NOT_FOUND,           // 엔티티 조회 실패
     INVALID_REQUEST_BODY,       // 잘못된 요청
     INVALID_STATE_TRANSITION,
+    CAPACITY_EXCEEDED,          // 정원 초과
     INTERNAL_SERVER_ERROR,      // 예상하지 못한 서버 오류
 }
