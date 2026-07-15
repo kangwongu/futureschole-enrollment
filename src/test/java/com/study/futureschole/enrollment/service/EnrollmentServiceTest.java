@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -122,7 +123,7 @@ class EnrollmentServiceTest {
         Long courseId = courseRepository.save(newOpenCourse(10)).getId();
         Long firstEnrollmentId = enrollmentService.create(courseId, 1L);
         Enrollment first = enrollmentRepository.findById(firstEnrollmentId).orElseThrow();
-        first.cancel();
+        first.cancel(LocalDateTime.now());
         enrollmentRepository.save(first);
 
         // when

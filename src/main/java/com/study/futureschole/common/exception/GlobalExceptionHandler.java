@@ -59,6 +59,12 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(ErrorCode.ACCESS_DENIED, e.getMessage()));
     }
 
+    @ExceptionHandler(CancellationPeriodExpiredException.class)
+    public ResponseEntity<ApiResponse<Void>> handleCancellationPeriodExpired(CancellationPeriodExpiredException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.fail(ErrorCode.CANCELLATION_PERIOD_EXPIRED, e.getMessage()));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream()

@@ -1,5 +1,6 @@
 package com.study.futureschole.enrollment.domain;
 
+import com.study.futureschole.common.exception.CancellationPeriodExpiredException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -50,13 +51,15 @@ public class Enrollment {
         this.confirmedAt = LocalDateTime.now();
     }
 
-    // 취소 기간 제한을 나중에 추가할 때 시그니처 변경 없이 로직만 넣을 수 있도록
-    // 기간 체크 로직 자체는 아직 구현하지 않는다.
-    public void cancel() {
+    // 결제 확정(CONFIRMED) 후 7일이 지나면 취소할 수 없다. PENDING은 기간 제한이 없다.
+    public void cancel(LocalDateTime now) {
         if (status != EnrollmentStatus.PENDING && status != EnrollmentStatus.CONFIRMED) {
             throw new InvalidStateTransitionException("PENDING/CONFIRMED 상태에서만 취소할 수 있습니다");
         }
+        if (status == EnrollmentStatus.CONFIRMED && now.isAfter(confirmedAt.plusDays(7))) {
+            throw new CancellationPeriodExpiredException("결제 확정 후 7일이 지나 취소할 수 없습니다");
+        }
         this.status = EnrollmentStatus.CANCELLED;
-        this.cancelledAt = LocalDateTime.now();
+        this.cancelledAt = now;
     }
 }

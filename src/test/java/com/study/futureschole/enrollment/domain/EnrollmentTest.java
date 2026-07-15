@@ -1,5 +1,6 @@
 package com.study.futureschole.enrollment.domain;
 
+import com.study.futureschole.common.exception.CancellationPeriodExpiredException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +53,7 @@ class EnrollmentTest {
         LocalDateTime before = LocalDateTime.now();
 
         // when
-        enrollment.cancel();
+        enrollment.cancel(LocalDateTime.now());
 
         // then
         LocalDateTime after = LocalDateTime.now();
@@ -67,7 +68,7 @@ class EnrollmentTest {
         enrollment.confirm();
 
         // when
-        enrollment.cancel();
+        enrollment.cancel(LocalDateTime.now());
 
         // then
         assertThat(enrollment.getStatus()).isEqualTo(EnrollmentStatus.CANCELLED);
@@ -77,10 +78,47 @@ class EnrollmentTest {
     void CANCELLED_상태에서_cancel을_호출하면_예외가_발생한다() {
         // given
         Enrollment enrollment = Enrollment.create(1L, 1L);
-        enrollment.cancel();
+        enrollment.cancel(LocalDateTime.now());
 
         // when & then
-        assertThatThrownBy(enrollment::cancel)
+        assertThatThrownBy(() -> enrollment.cancel(LocalDateTime.now()))
                 .isInstanceOf(InvalidStateTransitionException.class);
+    }
+
+    @Test
+    void CONFIRMED_상태에서_확정_후_7일_이내에_취소하면_CANCELLED로_전환된다() {
+        // given
+        Enrollment enrollment = Enrollment.create(1L, 1L);
+        enrollment.confirm();
+
+        // when
+        enrollment.cancel(LocalDateTime.now().plusDays(6));
+
+        // then
+        assertThat(enrollment.getStatus()).isEqualTo(EnrollmentStatus.CANCELLED);
+    }
+
+    @Test
+    void CONFIRMED_상태에서_확정_후_7일이_지나서_취소하면_CancellationPeriodExpiredException이_발생한다() {
+        // given
+        Enrollment enrollment = Enrollment.create(1L, 1L);
+        enrollment.confirm();
+
+        // when & then
+        assertThatThrownBy(() -> enrollment.cancel(LocalDateTime.now().plusDays(8)))
+                .isInstanceOf(CancellationPeriodExpiredException.class)
+                .hasMessage("결제 확정 후 7일이 지나 취소할 수 없습니다");
+    }
+
+    @Test
+    void PENDING_상태는_7일이_지나도_취소_기간_제한_없이_취소된다() {
+        // given
+        Enrollment enrollment = Enrollment.create(1L, 1L);
+
+        // when
+        enrollment.cancel(LocalDateTime.now().plusDays(8));
+
+        // then
+        assertThat(enrollment.getStatus()).isEqualTo(EnrollmentStatus.CANCELLED);
     }
 }
