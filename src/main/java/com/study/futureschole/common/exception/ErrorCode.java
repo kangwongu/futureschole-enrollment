@@ -1,0 +1,9 @@
+package com.study.futureschole.common.exception;
+
+public enum ErrorCode {
+    VALIDATION_FAILED,          // 검증 실패
+    ENTITY_NOT_FOUND,           // 엔티티 조회 실패
+    INVALID_REQUEST_BODY,       // 잘못된 요청
+    INVALID_STATE_TRANSITION,
+    INTERNAL_SERVER_ERROR,      // 예상하지 못한 서버 오류
+}
