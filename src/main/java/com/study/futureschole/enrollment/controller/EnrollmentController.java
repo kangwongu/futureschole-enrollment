@@ -7,6 +7,8 @@ import com.study.futureschole.enrollment.dto.EnrollmentResponse;
 import com.study.futureschole.enrollment.dto.PaymentConfirmRequest;
 import com.study.futureschole.enrollment.service.EnrollmentService;
 import com.study.futureschole.enrollment.service.PaymentService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "Enrollment", description = "수강 신청/결제 확정/취소/내역 조회 API")
 @RestController
 @RequestMapping("/api/enrollments")
 @RequiredArgsConstructor
@@ -29,24 +32,28 @@ public class EnrollmentController {
     private final EnrollmentService enrollmentService;
     private final PaymentService paymentService;
 
+    @Operation(summary = "수강 신청", description = "특정 강의에 대해 수강 신청을 생성합니다.")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Long> create(@RequestBody @Valid EnrollmentCreateRequest request) {
         return ApiResponse.success(enrollmentService.create(request.courseId(), request.userId()));
     }
 
+    @Operation(summary = "결제 확정", description = "수강 신청 건의 결제를 확정합니다.")
     @PostMapping("/{id}/confirm")
     public ApiResponse<Void> paymentConfirm(@PathVariable Long id, @RequestBody @Valid PaymentConfirmRequest request) {
         paymentService.confirmPayment(id, request.userId());
         return ApiResponse.success(null);
     }
 
+    @Operation(summary = "수강 취소", description = "수강 신청을 취소합니다.")
     @PostMapping("/{id}/cancel")
     public ApiResponse<Void> cancel(@PathVariable Long id, @RequestBody @Valid EnrollmentCancelRequest request) {
         enrollmentService.cancel(id, request.userId());
         return ApiResponse.success(null);
     }
 
+    @Operation(summary = "내 수강 신청 목록 조회", description = "특정 유저의 수강 신청 목록을 조회합니다.")
     @GetMapping
     public ApiResponse<List<EnrollmentResponse>> readMyList(@RequestParam Long userId) {
         return ApiResponse.success(enrollmentService.readMyList(userId));
