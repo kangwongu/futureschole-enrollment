@@ -1,7 +1,5 @@
 # 테스트 작성 가이드
 
-현재까지 작성된 `CourseTest`/`EnrollmentTest`/`UserTest`에서 실제로 쓰고 있는 스타일을 정리한 것. 새 테스트를 쓸 때 이 컨벤션을 따른다.
-
 ## 1. given-when-then
 
 테스트 본문을 `// given` / `// when` / `// then` 주석으로 구간을 나눈다. 상태 변화가 없는 단순 생성 검증처럼 given과 when이 사실상 같은 줄인 경우 `// given & when`으로 합쳐도 된다.
@@ -63,3 +61,92 @@ private Course newDraftCourse() {
 - 전체: `./gradlew test`
 - 단일 클래스: `./gradlew test --tests "com.study.futureschole.패키지.클래스명"`
 - 단일 메서드: `./gradlew test --tests "com.study.futureschole.패키지.클래스명.메서드명"`
+
+## 7. 레이어별 테스트 전략
+
+| 레이어 | 도구 | 이유 |
+|---|---|---|
+| 도메인(엔티티 상태 전이) | 순수 단위테스트 (`CourseTest`, `EnrollmentTest`, `UserTest`) | 1~6번 컨벤션 그대로 |
+| 서비스(비즈니스 로직) | `@SpringBootTest` + 실제 H2 (`CourseServiceTest`) | Mockito로 리포지토리를 mock하면 `findByStatus` 같은 파생 쿼리가 실제로 맞게 동작하는지 검증이 안 되고, `IDENTITY` 전략이라 id setter가 없는 엔티티에 mock으로 id를 채워 흉내내기도 마땅치 않다. H2 기동 비용이 낮고(앱 전체 기동도 ~3초) 같은 테스트 실행 안에서 `CourseControllerTest`와 컨텍스트가 캐시·재사용되므로, 실제 DB까지 태워서 검증하는 쪽을 택한다. |
+| 컨트롤러(HTTP 응답 코드, DTO 검증 경계값) | `@SpringBootTest` + `@AutoConfigureMockMvc` (`CourseControllerTest`) | 실제 HTTP 요청/응답으로 검증. **DTO를 `jakarta.validation.Validator`로 따로 단위테스트하지 않는다** — 실무에서 안 쓰는 방식이라 지양, 반드시 컨트롤러를 통해 검증 |
+
+## 8. 서비스 통합테스트(`@SpringBootTest`) 작성법
+
+- `@Autowired`로 실제 서비스와 리포지토리를 주입받는다(mock 없음). `@Transactional`을 클래스에 걸어 테스트마다 롤백한다.
+- given 단계에서 필요한 엔티티는 `courseRepository.save(...)`로 실제 저장한다.
+- then 단계에서 부작용(상태 변화 등)은 서비스 리턴값이 아니라 **리포지토리로 다시 조회해서** 확인한다 — 실제 DB에 반영됐는지까지 보는 게 목적이라, 메모리에 들고 있던 객체 참조를 재사용하지 않는다.
+
+```java
+@SpringBootTest
+@Transactional
+class CourseServiceTest {
+
+    @Autowired
+    private CourseService courseService;
+
+    @Autowired
+    private CourseRepository courseRepository;
+
+    @Test
+    void 강의_등록을_요청하면_저장하고_생성된_id를_반환한다() {
+        // given
+        CourseCreateRequest request = new CourseCreateRequest(...);
+
+        // when
+        Long id = courseService.create(request);
+
+        // then
+        assertThat(courseRepository.findById(id)).isPresent();
+    }
+
+    @Test
+    void DRAFT_상태의_강의를_OPEN으로_전이하면_강의_상태가_OPEN으로_바뀐다() {
+        // given
+        Course saved = courseRepository.save(newDraftCourse());
+
+        // when
+        courseService.updateStatus(saved.getId(), CourseStatus.OPEN);
+
+        // then
+        assertThat(courseRepository.findById(saved.getId()).orElseThrow().getStatus())
+                .isEqualTo(CourseStatus.OPEN);
+    }
+}
+```
+
+## 9. 컨트롤러 경계값 테스트(MockMvc) 작성법
+
+- `@SpringBootTest` + `@AutoConfigureMockMvc` + `@Transactional`(테스트마다 롤백)로 실제 H2까지 태운다.
+- `@Valid`가 걸린 DTO 필드마다 **무효/유효 경계를 쌍으로** 검증한다 — null/0/음수처럼 막혀야 하는 값과, 그 바로 위의 최소 유효값(`capacity=1`, `price=0.01` 등)을 같이 테스트해서 "막혀야 할 지점"과 "통과해야 할 지점"을 모두 확인한다.
+- 제약이 없는 필드(`description` 등)도 null이어도 통과한다는 걸 한 번은 명시적으로 검증한다.
+- 응답 바디를 깊게 파싱하지 않고 `status().isBadRequest()`/`isCreated()`/`isNoContent()` 등 상태 코드 위주로 확인한다.
+
+```java
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+class CourseControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Test
+    void capacity가_0이면_강의_등록_요청이_400을_반환한다() throws Exception {
+        // given
+        CourseCreateRequest request = newRequest(BigDecimal.valueOf(10_000), 0);
+
+        // when & then
+        mockMvc.perform(post("/api/classes")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+}
+```
+
+## 10. Jackson 3 주의사항 (Spring Boot 4.1.0)
+
+Spring Boot 4.1.0은 HTTP 메시지 컨버터로 Jackson 3(`tools.jackson.*`)을 쓴다. 테스트에서 `ObjectMapper`를 `@Autowired`로 주입받을 때 `com.fasterxml.jackson.databind.ObjectMapper`를 import하면 해당 타입의 빈이 없어서 `NoSuchBeanDefinitionException`이 난다. 반드시 `tools.jackson.databind.ObjectMapper`를 import해야 한다.
