@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -282,6 +283,28 @@ class CourseControllerTest {
         mockMvc.perform(put("/api/classes/{id}/status", courseId)
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---------- 수강생 목록 조회 ----------
+
+    @Test
+    void 강의_생성자가_수강생_목록을_조회하면_200을_반환한다() throws Exception {
+        // given
+        Long courseId = createCourse();
+
+        // when & then
+        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", "1"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 강의_생성자가_아닌_유저가_수강생_목록_조회를_요청하면_400을_반환한다() throws Exception {
+        // given
+        Long courseId = createCourse();
+
+        // when & then
+        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", "2"))
                 .andExpect(status().isBadRequest());
     }
 }

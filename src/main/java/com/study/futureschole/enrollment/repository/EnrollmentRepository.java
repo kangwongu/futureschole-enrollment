@@ -19,6 +19,8 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
     // appliedAt은 동시 신청 시 값이 같아지거나 역전될 수 있어 정렬 기준으로 부적합(§7.9와 동일한 이유) — id(IDENTITY)로 최신순 정렬
     List<Enrollment> findByUserIdOrderByIdDesc(Long userId);
 
+    List<Enrollment> findByCourseIdOrderByIdDesc(Long courseId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         SELECT e 

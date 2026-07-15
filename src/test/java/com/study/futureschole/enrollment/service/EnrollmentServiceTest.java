@@ -1,5 +1,6 @@
 package com.study.futureschole.enrollment.service;
 
+import com.study.futureschole.common.exception.AccessDeniedException;
 import com.study.futureschole.common.exception.CapacityExceededException;
 import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
@@ -244,5 +245,42 @@ class EnrollmentServiceTest {
         assertThat(result).hasSize(2);
         assertThat(result.get(0).id()).isEqualTo(secondEnrollmentId);
         assertThat(result.get(1).id()).isEqualTo(firstEnrollmentId);
+    }
+
+    // ---------- 크리에이터 수강생 목록 조회 ----------
+
+    @Test
+    void 강의_생성자가_본인_강의의_수강생_목록을_조회하면_전체_신청_내역을_반환한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long firstEnrollmentId = enrollmentService.create(courseId, 1L);
+        Long secondEnrollmentId = enrollmentService.create(courseId, 2L);
+
+        // when
+        List<EnrollmentResponse> result = enrollmentService.readByCourse(courseId, 1L);
+
+        // then
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).id()).isEqualTo(secondEnrollmentId);
+        assertThat(result.get(1).id()).isEqualTo(firstEnrollmentId);
+    }
+
+    @Test
+    void 강의_생성자가_아닌_유저가_수강생_목록_조회를_요청하면_AccessDeniedException이_발생한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.readByCourse(courseId, 2L))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("본인이 등록한 강의의 수강생만 조회할 수 있습니다");
+    }
+
+    @Test
+    void 존재하지_않는_강의의_수강생_목록을_조회하면_EntityNotFoundException이_발생한다() {
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.readByCourse(999L, 1L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessage("강의를 찾을 수 없습니다: 999");
     }
 }
