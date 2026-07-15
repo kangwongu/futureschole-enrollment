@@ -7,5 +7,6 @@ public enum ErrorCode {
     INVALID_STATE_TRANSITION,
     CAPACITY_EXCEEDED,          // 정원 초과
     DUPLICATE_ENROLLMENT,       // 동일 강의 중복 신청
+    ACCESS_DENIED,              // 본인 소유가 아닌 리소스에 대한 접근
     INTERNAL_SERVER_ERROR,      // 예상하지 못한 서버 오류
 }

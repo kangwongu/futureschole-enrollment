@@ -2,10 +2,13 @@ package com.study.futureschole.enrollment.controller;
 
 import com.study.futureschole.common.response.ApiResponse;
 import com.study.futureschole.enrollment.dto.EnrollmentCreateRequest;
+import com.study.futureschole.enrollment.dto.PaymentConfirmRequest;
 import com.study.futureschole.enrollment.service.EnrollmentService;
+import com.study.futureschole.enrollment.service.PaymentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,10 +21,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class EnrollmentController {
 
     private final EnrollmentService enrollmentService;
+    private final PaymentService paymentService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<Long> apply(@RequestBody @Valid EnrollmentCreateRequest request) {
+    public ApiResponse<Long> create(@RequestBody @Valid EnrollmentCreateRequest request) {
         return ApiResponse.success(enrollmentService.create(request.courseId(), request.userId()));
+    }
+
+    @PostMapping("/{id}/confirm")
+    public ApiResponse<Void> paymentConfirm(@PathVariable Long id, @RequestBody @Valid PaymentConfirmRequest request) {
+        paymentService.confirmPayment(id, request.userId());
+        return ApiResponse.success(null);
     }
 }
