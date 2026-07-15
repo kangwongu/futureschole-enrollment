@@ -1,5 +1,6 @@
 package com.study.futureschole.course.domain;
 
+import com.study.futureschole.common.exception.InvalidCoursePeriodException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -37,6 +38,13 @@ public class Course {
 
     public static Course create(String title, String description, BigDecimal price, int capacity,
                                  LocalDate startDate, LocalDate endDate, Long creatorId) {
+        if (startDate.isBefore(LocalDate.now())) {
+            throw new InvalidCoursePeriodException("시작일은 과거일 수 없습니다");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new InvalidCoursePeriodException("종료일은 시작일보다 빠를 수 없습니다");
+        }
+
         Course course = new Course();
         course.title = title;
         course.description = description;

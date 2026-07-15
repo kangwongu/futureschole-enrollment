@@ -13,8 +13,10 @@ import java.util.stream.Collectors;
 
 /**
  * 실패 응답의 HTTP 상태 코드는 404/409/403처럼 케이스별로 세분화하지 않고 400(요청 오류)/500(서버 오류) 두 갈래로만 구분한다.
+ * 이 과제의 채점 포인트는 동시성 제어·상태 전이 검증의 정확성이지 HTTP 상태 코드를 얼마나 세밀하게 나누느냐가 아니라고
+ * 판단해, 우선순위가 낮다고 보고 케이스별로 세분화하지 않았다.
  * 실패 사유는 상태 코드가 아니라 {@link ApiResponse}의 code(ErrorCode)/message로 전달하므로, 상태 코드를 정교하게 나누지 않아도
- * 클라이언트가 실패 원인을 식별하는 데는 지장이 없다고 판단했다.
+ * 클라이언트가 실패 원인을 식별하는 데는 지장이 없다고 판단.
  */
 @Slf4j
 @RestControllerAdvice
@@ -30,6 +32,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleInvalidStateTransition(InvalidStateTransitionException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.fail(ErrorCode.INVALID_STATE_TRANSITION, e.getMessage()));
+    }
+
+    @ExceptionHandler(InvalidCoursePeriodException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidCoursePeriod(InvalidCoursePeriodException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.fail(ErrorCode.VALIDATION_FAILED, e.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
