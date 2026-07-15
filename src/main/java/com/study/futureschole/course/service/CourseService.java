@@ -1,0 +1,59 @@
+package com.study.futureschole.course.service;
+
+import com.study.futureschole.common.exception.EntityNotFoundException;
+import com.study.futureschole.common.exception.InvalidStateTransitionException;
+import com.study.futureschole.course.domain.Course;
+import com.study.futureschole.course.domain.CourseStatus;
+import com.study.futureschole.course.dto.CourseCreateRequest;
+import com.study.futureschole.course.dto.CourseResponse;
+import com.study.futureschole.course.repository.CourseRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class CourseService {
+
+    private final CourseRepository courseRepository;
+
+    @Transactional
+    public Long create(CourseCreateRequest request) {
+        Course course = Course.create(request.title(), request.description(), request.price(),
+                request.capacity(), request.startDate(), request.endDate(), request.creatorId());
+
+        return courseRepository.save(course).getId();
+    }
+
+    // 상태별 조회 or 전체 조회
+    public List<CourseResponse> readList(CourseStatus status) {
+        List<Course> courses = status != null
+                ? courseRepository.findByStatus(status)
+                : courseRepository.findAll();
+        
+        return courses.stream().map(CourseResponse::from).toList();
+    }
+
+    public CourseResponse readDetail(Long courseId) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
+        
+        return CourseResponse.from(course);
+    }
+
+    @Transactional
+    public void updateStatus(Long courseId, CourseStatus targetStatus) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
+
+        switch (targetStatus) {
+            case OPEN -> course.open();
+            case CLOSED -> course.close();
+            case DRAFT -> throw new InvalidStateTransitionException("DRAFT로 전환할 수 없습니다");
+        }
+    }
+
+}
