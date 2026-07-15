@@ -8,6 +8,9 @@ import com.study.futureschole.course.domain.CourseStatus;
 import com.study.futureschole.course.dto.CourseCreateRequest;
 import com.study.futureschole.course.dto.CourseResponse;
 import com.study.futureschole.course.repository.CourseRepository;
+import com.study.futureschole.user.domain.User;
+import com.study.futureschole.user.domain.UserRole;
+import com.study.futureschole.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +33,9 @@ class CourseServiceTest {
     @Autowired
     private CourseRepository courseRepository;
 
+    @Autowired
+    private UserRepository userRepository;
+
     private Course newDraftCourse() {
         return Course.create("스프링 입문", "설명", BigDecimal.valueOf(10_000), 30,
                 LocalDate.now(), LocalDate.now().plusDays(30), 1L);
@@ -38,14 +44,40 @@ class CourseServiceTest {
     @Test
     void 강의_등록을_요청하면_저장하고_생성된_id를_반환한다() {
         // given
+        Long creatorId = userRepository.save(User.create("김강사", UserRole.CREATOR)).getId();
         CourseCreateRequest request = new CourseCreateRequest("스프링 입문", "설명",
-                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), 1L);
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), creatorId);
 
         // when
         Long id = courseService.create(request);
 
         // then
         assertThat(courseRepository.findById(id)).isPresent();
+    }
+
+    @Test
+    void CREATOR가_아닌_유저가_강의_등록을_요청하면_AccessDeniedException이_발생한다() {
+        // given
+        Long classmateId = userRepository.save(User.create("이수강", UserRole.CLASSMATE)).getId();
+        CourseCreateRequest request = new CourseCreateRequest("스프링 입문", "설명",
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), classmateId);
+
+        // when & then
+        assertThatThrownBy(() -> courseService.create(request))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("CREATOR 권한을 가진 유저만 강의를 등록할 수 있습니다");
+    }
+
+    @Test
+    void 존재하지_않는_유저_id로_강의_등록을_요청하면_EntityNotFoundException이_발생한다() {
+        // given
+        CourseCreateRequest request = new CourseCreateRequest("스프링 입문", "설명",
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), 999L);
+
+        // when & then
+        assertThatThrownBy(() -> courseService.create(request))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessage("유저를 찾을 수 없습니다: 999");
     }
 
     @Test

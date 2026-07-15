@@ -4,6 +4,9 @@ import tools.jackson.databind.ObjectMapper;
 import com.study.futureschole.course.domain.CourseStatus;
 import com.study.futureschole.course.dto.CourseCreateRequest;
 import com.study.futureschole.course.dto.CourseStatusUpdateRequest;
+import com.study.futureschole.user.domain.User;
+import com.study.futureschole.user.domain.UserRole;
+import com.study.futureschole.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -31,17 +34,30 @@ class CourseControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    private Long createCreatorId() {
+        return userRepository.save(User.create("김강사", UserRole.CREATOR)).getId();
+    }
+
     private CourseCreateRequest newRequest(BigDecimal price, int capacity) {
         return new CourseCreateRequest("스프링 입문", "설명", price, capacity,
-                LocalDate.now(), LocalDate.now().plusDays(30), 1L);
+                LocalDate.now(), LocalDate.now().plusDays(30), createCreatorId());
+    }
+
+    private Long createCourse(Long creatorId) throws Exception {
+        CourseCreateRequest request = new CourseCreateRequest("스프링 입문", "설명",
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), creatorId);
+        MvcResult result = mockMvc.perform(post("/api/classes")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("data").asLong();
     }
 
     private Long createCourse() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/classes")
-                        .contentType("application/json")
-                        .content(objectMapper.writeValueAsString(newRequest(BigDecimal.valueOf(10_000), 30))))
-                .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("data").asLong();
+        return createCourse(createCreatorId());
     }
 
     // ---------- title ----------
@@ -91,7 +107,7 @@ class CourseControllerTest {
     void description이_null이어도_강의_등록_요청이_201을_반환한다() throws Exception {
         // given
         CourseCreateRequest request = new CourseCreateRequest("스프링 입문", null,
-                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), 1L);
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), createCreatorId());
 
         // when & then
         mockMvc.perform(post("/api/classes")
@@ -232,6 +248,20 @@ class CourseControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void CREATOR가_아닌_유저가_강의_등록을_요청하면_400을_반환한다() throws Exception {
+        // given
+        Long classmateId = userRepository.save(User.create("이수강", UserRole.CLASSMATE)).getId();
+        CourseCreateRequest request = new CourseCreateRequest("스프링 입문", "설명",
+                BigDecimal.valueOf(10_000), 30, LocalDate.now(), LocalDate.now().plusDays(30), classmateId);
+
+        // when & then
+        mockMvc.perform(post("/api/classes")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
     // ---------- CourseStatusUpdateRequest.status ----------
 
     @Test
@@ -249,8 +279,9 @@ class CourseControllerTest {
     @Test
     void status가_유효한_값이면_상태_전이_요청이_200을_반환한다() throws Exception {
         // given
-        Long courseId = createCourse();
-        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, 1L);
+        Long creatorId = createCreatorId();
+        Long courseId = createCourse(creatorId);
+        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, creatorId);
 
         // when & then
         mockMvc.perform(put("/api/classes/{id}/status", courseId)
@@ -277,7 +308,8 @@ class CourseControllerTest {
     void 강의_생성자가_아닌_유저가_상태_전이를_요청하면_400을_반환한다() throws Exception {
         // given
         Long courseId = createCourse();
-        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, 2L);
+        Long otherUserId = createCreatorId();
+        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, otherUserId);
 
         // when & then
         mockMvc.perform(put("/api/classes/{id}/status", courseId)
@@ -291,10 +323,11 @@ class CourseControllerTest {
     @Test
     void 강의_생성자가_수강생_목록을_조회하면_200을_반환한다() throws Exception {
         // given
-        Long courseId = createCourse();
+        Long creatorId = createCreatorId();
+        Long courseId = createCourse(creatorId);
 
         // when & then
-        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", "1"))
+        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", String.valueOf(creatorId)))
                 .andExpect(status().isOk());
     }
 
@@ -302,9 +335,10 @@ class CourseControllerTest {
     void 강의_생성자가_아닌_유저가_수강생_목록_조회를_요청하면_400을_반환한다() throws Exception {
         // given
         Long courseId = createCourse();
+        Long otherUserId = createCreatorId();
 
         // when & then
-        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", "2"))
+        mockMvc.perform(get("/api/classes/{id}/enrollments", courseId).param("userId", String.valueOf(otherUserId)))
                 .andExpect(status().isBadRequest());
     }
 }
