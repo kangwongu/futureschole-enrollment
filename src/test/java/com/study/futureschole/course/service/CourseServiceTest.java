@@ -1,5 +1,6 @@
 package com.study.futureschole.course.service;
 
+import com.study.futureschole.common.exception.AccessDeniedException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
@@ -102,7 +103,7 @@ class CourseServiceTest {
         Course saved = courseRepository.save(newDraftCourse());
 
         // when
-        courseService.updateStatus(saved.getId(), CourseStatus.OPEN);
+        courseService.updateStatus(saved.getId(), CourseStatus.OPEN, 1L);
 
         // then
         assertThat(courseRepository.findById(saved.getId()).orElseThrow().getStatus())
@@ -117,7 +118,7 @@ class CourseServiceTest {
         Course saved = courseRepository.save(openCourse);
 
         // when & then
-        assertThatThrownBy(() -> courseService.updateStatus(saved.getId(), CourseStatus.OPEN))
+        assertThatThrownBy(() -> courseService.updateStatus(saved.getId(), CourseStatus.OPEN, 1L))
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .hasMessage("DRAFT 상태에서만 OPEN으로 전환할 수 있습니다");
     }
@@ -128,7 +129,7 @@ class CourseServiceTest {
         Course saved = courseRepository.save(newDraftCourse());
 
         // when & then
-        assertThatThrownBy(() -> courseService.updateStatus(saved.getId(), CourseStatus.DRAFT))
+        assertThatThrownBy(() -> courseService.updateStatus(saved.getId(), CourseStatus.DRAFT, 1L))
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .hasMessage("DRAFT로 전환할 수 없습니다");
     }
@@ -136,8 +137,19 @@ class CourseServiceTest {
     @Test
     void 존재하지_않는_강의_id로_상태_전이를_요청하면_EntityNotFoundException이_발생한다() {
         // when & then
-        assertThatThrownBy(() -> courseService.updateStatus(999L, CourseStatus.OPEN))
+        assertThatThrownBy(() -> courseService.updateStatus(999L, CourseStatus.OPEN, 1L))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessage("강의를 찾을 수 없습니다: 999");
+    }
+
+    @Test
+    void 강의_생성자가_아닌_유저가_상태_변경을_요청하면_AccessDeniedException이_발생한다() {
+        // given
+        Course saved = courseRepository.save(newDraftCourse());
+
+        // when & then
+        assertThatThrownBy(() -> courseService.updateStatus(saved.getId(), CourseStatus.OPEN, 2L))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("본인이 등록한 강의만 상태를 변경할 수 있습니다");
     }
 }

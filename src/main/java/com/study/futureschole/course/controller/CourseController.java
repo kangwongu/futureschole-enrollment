@@ -6,6 +6,8 @@ import com.study.futureschole.course.dto.CourseCreateRequest;
 import com.study.futureschole.course.dto.CourseResponse;
 import com.study.futureschole.course.dto.CourseStatusUpdateRequest;
 import com.study.futureschole.course.service.CourseService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "Course", description = "강의 등록/조회/상태 변경 API")
 @RestController
 @RequestMapping("/api/classes")
 @RequiredArgsConstructor
@@ -28,25 +31,29 @@ public class CourseController {
 
     private final CourseService courseService;
 
+    @Operation(summary = "강의 등록", description = "새로운 강의를 등록합니다.")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Long> create(@RequestBody @Valid CourseCreateRequest request) {
         return ApiResponse.success(courseService.create(request));
     }
 
+    @Operation(summary = "강의 목록 조회", description = "강의 목록을 조회합니다. status 파라미터로 특정 상태의 강의만 필터링할 수 있습니다.")
     @GetMapping
     public ApiResponse<List<CourseResponse>> readList(@RequestParam(required = false) CourseStatus status) {
         return ApiResponse.success(courseService.readList(status));
     }
 
+    @Operation(summary = "강의 상세 조회", description = "강의 ID로 단건 상세 정보를 조회합니다.")
     @GetMapping("/{id}")
     public ApiResponse<CourseResponse> readDetail(@PathVariable Long id) {
         return ApiResponse.success(courseService.readDetail(id));
     }
 
+    @Operation(summary = "강의 상태 변경", description = "강의 상태를 변경합니다 (예: DRAFT → OPEN).")
     @PutMapping("/{id}/status")
     public ApiResponse<Void> updateStatus(@PathVariable Long id, @RequestBody @Valid CourseStatusUpdateRequest request) {
-        courseService.updateStatus(id, request.status());
+        courseService.updateStatus(id, request.status(), request.userId());
         return ApiResponse.success(null);
     }
 }

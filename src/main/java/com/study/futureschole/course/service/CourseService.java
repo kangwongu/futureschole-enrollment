@@ -1,5 +1,6 @@
 package com.study.futureschole.course.service;
 
+import com.study.futureschole.common.exception.AccessDeniedException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
@@ -45,9 +46,13 @@ public class CourseService {
     }
 
     @Transactional
-    public void updateStatus(Long courseId, CourseStatus targetStatus) {
+    public void updateStatus(Long courseId, CourseStatus targetStatus, Long userId) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
+
+        if (!course.getCreatorId().equals(userId)) {
+            throw new AccessDeniedException("본인이 등록한 강의만 상태를 변경할 수 있습니다");
+        }
 
         switch (targetStatus) {
             case OPEN -> course.open();

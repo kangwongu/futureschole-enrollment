@@ -241,7 +241,7 @@ class CourseControllerTest {
         // when & then
         mockMvc.perform(put("/api/classes/{id}/status", courseId)
                         .contentType("application/json")
-                        .content("{\"status\":null}"))
+                        .content("{\"status\":null,\"userId\":1}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -249,12 +249,39 @@ class CourseControllerTest {
     void status가_유효한_값이면_상태_전이_요청이_200을_반환한다() throws Exception {
         // given
         Long courseId = createCourse();
-        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN);
+        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, 1L);
 
         // when & then
         mockMvc.perform(put("/api/classes/{id}/status", courseId)
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk());
+    }
+
+    // ---------- CourseStatusUpdateRequest.userId ----------
+
+    @Test
+    void userId가_null이면_상태_전이_요청이_400을_반환한다() throws Exception {
+        // given
+        Long courseId = createCourse();
+
+        // when & then
+        mockMvc.perform(put("/api/classes/{id}/status", courseId)
+                        .contentType("application/json")
+                        .content("{\"status\":\"OPEN\",\"userId\":null}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 강의_생성자가_아닌_유저가_상태_전이를_요청하면_400을_반환한다() throws Exception {
+        // given
+        Long courseId = createCourse();
+        CourseStatusUpdateRequest request = new CourseStatusUpdateRequest(CourseStatus.OPEN, 2L);
+
+        // when & then
+        mockMvc.perform(put("/api/classes/{id}/status", courseId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
     }
 }
