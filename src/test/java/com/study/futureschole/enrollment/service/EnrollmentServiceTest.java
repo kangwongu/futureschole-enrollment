@@ -1,6 +1,7 @@
 package com.study.futureschole.enrollment.service;
 
 import com.study.futureschole.common.exception.CapacityExceededException;
+import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
@@ -86,5 +87,47 @@ class EnrollmentServiceTest {
         assertThatThrownBy(() -> enrollmentService.create(courseId, 2L))
                 .isInstanceOf(CapacityExceededException.class)
                 .hasMessage("정원이 초과되었습니다");
+    }
+
+    @Test
+    void PENDING_상태로_이미_신청한_강의에_같은_유저가_다시_신청하면_DuplicateEnrollmentException이_발생한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        enrollmentService.create(courseId, 1L);
+
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.create(courseId, 1L))
+                .isInstanceOf(DuplicateEnrollmentException.class)
+                .hasMessage("이미 신청한 강의입니다");
+    }
+
+    @Test
+    void 정원이_가득_찬_강의에_이미_신청한_유저가_다시_신청하면_정원_초과가_아니라_DuplicateEnrollmentException이_발생한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        enrollmentService.create(courseId, 1L);
+
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.create(courseId, 1L))
+                .isInstanceOf(DuplicateEnrollmentException.class)
+                .hasMessage("이미 신청한 강의입니다");
+    }
+
+    @Test
+    void 신청을_취소한_강의는_같은_유저가_재신청할_수_있다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long firstEnrollmentId = enrollmentService.create(courseId, 1L);
+        Enrollment first = enrollmentRepository.findById(firstEnrollmentId).orElseThrow();
+        first.cancel();
+        enrollmentRepository.save(first);
+
+        // when
+        Long secondEnrollmentId = enrollmentService.create(courseId, 1L);
+
+        // then
+        assertThat(secondEnrollmentId).isNotEqualTo(firstEnrollmentId);
+        assertThat(enrollmentRepository.findById(secondEnrollmentId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.PENDING);
     }
 }

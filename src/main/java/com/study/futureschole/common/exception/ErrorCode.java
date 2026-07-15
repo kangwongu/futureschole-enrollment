@@ -6,5 +6,6 @@ public enum ErrorCode {
     INVALID_REQUEST_BODY,       // 잘못된 요청
     INVALID_STATE_TRANSITION,
     CAPACITY_EXCEEDED,          // 정원 초과
+    DUPLICATE_ENROLLMENT,       // 동일 강의 중복 신청
     INTERNAL_SERVER_ERROR,      // 예상하지 못한 서버 오류
 }

@@ -18,8 +18,10 @@ public interface CourseRepository extends JpaRepository<Course, Long> {
      * 반환값 = affected rows. 0이면 정원 초과 → 호출부에서 예외를 던져야 롤백된다.
      *
      * AND 절이 정원을 초과하는 것을 막는다.
+     * flushAutomatically로 이 벌크 UPDATE 전에 영속성 컨텍스트의 대기 중인 변경을 먼저 반영하고,
+     * clearAutomatically로 UPDATE 이후 컨텍스트를 비워 벌크 업데이트 결과가 1차 캐시에 가려지지 않게 한다.
      */
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
         UPDATE Course c
         SET c.currentCount = c.currentCount + 1

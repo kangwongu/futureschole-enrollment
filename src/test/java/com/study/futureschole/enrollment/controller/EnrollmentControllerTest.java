@@ -98,4 +98,22 @@ class EnrollmentControllerTest {
                         .content(objectMapper.writeValueAsString(second)))
                 .andExpect(status().isBadRequest());
     }
+
+    // ---------- 중복 신청 ----------
+
+    @Test
+    void 이미_신청한_강의에_같은_유저가_다시_신청하면_수강_신청_요청이_400을_반환한다() throws Exception {
+        // given
+        Long courseId = createOpenCourse(10);
+        EnrollmentCreateRequest request = new EnrollmentCreateRequest(courseId, 1L);
+        mockMvc.perform(post("/api/enrollments")
+                .contentType("application/json")
+                .content(objectMapper.writeValueAsString(request)));
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments")
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
 }

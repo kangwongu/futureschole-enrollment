@@ -46,6 +46,12 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(ErrorCode.CAPACITY_EXCEEDED, e.getMessage()));
     }
 
+    @ExceptionHandler(DuplicateEnrollmentException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDuplicateEnrollment(DuplicateEnrollmentException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.fail(ErrorCode.DUPLICATE_ENROLLMENT, e.getMessage()));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidation(MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream()

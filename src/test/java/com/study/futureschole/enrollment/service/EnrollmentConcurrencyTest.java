@@ -1,6 +1,7 @@
 package com.study.futureschole.enrollment.service;
 
 import com.study.futureschole.common.exception.CapacityExceededException;
+import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.course.domain.Course;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
@@ -122,5 +123,47 @@ class EnrollmentConcurrencyTest {
         assertThat(successCount.get()).isEqualTo(requestCount);
         assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(20);
         assertThat(enrollmentRepository.findAll()).hasSize(20);
+    }
+
+    @Test
+    void 같은_유저가_같은_강의에_동시에_여러_번_신청해도_1건만_성공하고_나머지는_중복_신청으로_실패한다() throws InterruptedException {
+        // given
+        // 짧은 시간에 동시에 클릭 된 경우
+        Long courseId = saveOpenCourse(50);
+        Long applicantId = 1L;
+
+        int requestCount = 30;
+        ExecutorService executorService = Executors.newFixedThreadPool(10);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(requestCount);
+        AtomicInteger successCount = new AtomicInteger();
+        AtomicInteger duplicateCount = new AtomicInteger();
+
+        // when
+        for (int i = 0; i < requestCount; i++) {
+            executorService.submit(() -> {
+                try {
+                    startLatch.await();
+                    enrollmentService.create(courseId, applicantId);
+                    successCount.incrementAndGet();
+                } catch (DuplicateEnrollmentException e) {
+                    duplicateCount.incrementAndGet();  // 중복 신청은 이 시나리오에서 정상적으로 예상된 결과
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+        startLatch.countDown();
+        doneLatch.await();
+        executorService.shutdown();
+
+        // then
+        assertThat(successCount.get()).isEqualTo(1);
+        assertThat(duplicateCount.get()).isEqualTo(requestCount - 1);
+        // 중복으로 걸린 요청들은 tryReserveSeat로 늘려놨던 currentCount도 롤백돼야 하므로 1이어야 한다
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(1);
+        assertThat(enrollmentRepository.findAll()).hasSize(1);
     }
 }
