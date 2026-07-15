@@ -9,13 +9,17 @@ import com.study.futureschole.course.domain.CourseStatus;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.enrollment.domain.Enrollment;
 import com.study.futureschole.enrollment.domain.EnrollmentStatus;
+import com.study.futureschole.enrollment.dto.EnrollmentResponse;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class EnrollmentService {
 
     private final CourseRepository courseRepository;
@@ -58,5 +62,11 @@ public class EnrollmentService {
 
         enrollment.cancel();
         courseRepository.releaseSeat(enrollment.getCourseId());
+    }
+
+    public List<EnrollmentResponse> readMyList(Long userId) {
+        return enrollmentRepository.findByUserIdOrderByIdDesc(userId).stream()
+                .map(EnrollmentResponse::from)
+                .toList();
     }
 }

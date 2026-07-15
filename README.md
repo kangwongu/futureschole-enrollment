@@ -98,6 +98,10 @@ CONFIRMED에만 기간 제한이 적용됩니다.
 
 `startDate`와 `endDate`가 같은 값이어도 되는 것으로 해석했습니다(`CourseCreateRequest`에 둘의 대소 관계를 검증하는 제약을 걸지 않았습니다). 하루짜리 "당일치기" 강의가 있을 수 있다고 봐서, `endDate`가 `startDate`보다 반드시 이후여야 한다고 좁게 해석하지 않았습니다.
 
+### 내 신청 목록 조회에는 CANCELLED도 포함
+
+`GET /api/enrollments?userId=`(내 신청 목록)에서 상태로 필터링하지 않고 PENDING/CONFIRMED/CANCELLED를 전부 보여주는 것으로 해석했습니다. 요구사항에 "취소한 신청 건도 목록에 보여야 한다"는 언급은 없지만, 반대로 "취소 건은 숨겨야 한다"는 언급도 없습니다. 이 API는 "신청 목록"이 아니라 "신청 이력" 성격에 더 가깝다고 봤습니다 — `EnrollmentResponse`가 애초에 `status`와 `cancelledAt`을 노출하도록 설계돼 있는 것 자체가, 취소된 건도 상태 값으로 구분해서 보여주는 걸 전제한 것이라고 판단했습니다. 커머스/교육 플랫폼에서 마이페이지의 주문·수강 내역에 취소 건을 "취소됨" 상태로 함께 보여주는 것과 같은 관례입니다.
+
 ### 크리에이터/클래스메이트 구분 — 간소화된 인증
 
 요구사항에 "인증/인가는 간략히 처리해도 무방(userId를 헤더나 파라미터로 전달하는 방식도 허용)"이라고 명시되어 있어, 별도 로그인/토큰 발급 체계 없이 User에 `role`(크리에이터/클래스메이트) 필드를 두고 userId를 헤더 또는 파라미터로 전달받는 방식으로 사용자를 식별합니다. 
@@ -203,6 +207,17 @@ CONFIRMED에만 기간 제한이 적용됩니다.
 1. **벌크 UPDATE 이후 캐시가 낡은 값을 돌려주는 문제**: 같은 트랜잭션에서 `tryReserveSeat()` 실행 후 `courseRepository.findById()`로 다시 조회하면, DB에는 반영됐지만 1차 캐시에 남아 있는 이전 엔티티(예: `currentCount=0`)를 그대로 돌려줬습니다. → `@Modifying(clearAutomatically = true)`로 벌크 UPDATE 후 컨텍스트를 비우도록 고쳤습니다.
 2. **`clearAutomatically`만 켰을 때 대기 중인 변경이 유실되는 문제**: `clearAutomatically = true`는 컨텍스트를 비우기만 할 뿐 먼저 flush하지 않습니다. 그래서 벌크 UPDATE 직전에 다른 엔티티(예: 취소 처리로 상태가 바뀐 `Enrollment`)에 아직 DB에 반영되지 않은 변경이 있으면, 그 변경이 flush 없이 통째로 버려집니다(재신청 테스트에서 취소 처리가 유실되는 것으로 실제로 재현됐습니다). → `flushAutomatically = true`를 같이 켜서 벌크 UPDATE 전에 대기 중인 변경을 먼저 DB에 반영하도록 고쳤습니다.
 
+### 내 신청 목록 조회 — URI에서는 `/me`를 빼고, 메서드명엔 `my`를 남긴 이유
+
+`GET /api/enrollments/{id}/...`류와 짝을 맞춰 처음엔 `GET /api/enrollments/me?userId=`로 구현했습니다. 그런데 `/me`라는 이름은 보통 서버가 인증 토큰·세션에서 이미 호출자의 신원을 알고 있어서, 클라이언트가 자기 id를 따로 넘기지 않아도 되는 경우에 쓰는 관례입니다(예: GitHub API의 `/user`). 이 프로젝트는 그런 인증 메커니즘이 없어서 `userId`를 그냥 파라미터로 받는데, 그러면 서버는 그 값이 실제 호출자 본인인지 검증할 방법이 없습니다. 즉 `/me?userId=3`이든 `/enrollments?userId=3`이든 동작은 완전히 동일해서, "me"라는 이름이 실제로는 아무것도 보장해 주지 않는 상태였습니다 — 이름이 주는 기대(신원 보장)와 실제 동작이 어긋나는 셈입니다.
+
+그래서 URI에서는 `/me`를 빼고 `GET /api/enrollments?userId=`로, `CourseController.readList`의 `?status=` 필터 패턴과 통일했습니다. 반면 서비스/컨트롤러 메서드명(`readMyList`)에는 `my`를 그대로 남겼습니다 — 이 둘은 성격이 다른 문제라고 판단했기 때문입니다.
+
+- **URI는 클라이언트와 맺는 공개 계약**이라, `/me`라는 이름을 쓰면 "서버가 신원을 보장한다"는 기대를 클라이언트에게 심어줍니다. 이 프로젝트는 그 보장이 없으니 이름을 그렇게 쓰면 안 됩니다.
+- **메서드명은 내부 구현 의도를 드러내는 도메인 언어**일 뿐이라 그런 공개 계약이 없습니다. 이 API가 실제로 하려는 일은 여전히 "호출자 자신의 신청 목록을 조회한다"는 것이고(`docs/plan.md`·`docs/todo.md`에서도 계속 "내 신청 목록"으로 부름), 그 의도 자체는 `/me` 문제와 별개로 맞는 표현입니다. `readList(status)`처럼 `Course`와 이름을 맞추는 것보다, `Enrollment` 목록 조회가 본질적으로 "한 사용자에게 종속된 개인 데이터 조회"라는 의미를 드러내는 `readMyList`가 더 정확하다고 판단했습니다.
+
+**정렬 순서**: 최근에 신청한 건이 먼저 보이는 게 자연스럽다고 판단해, `EnrollmentRepository.findByUserIdOrderByIdDesc()`로 `id` 내림차순 정렬을 적용했습니다. `appliedAt`(타임스탬프) 대신 `id`를 기준으로 삼은 이유는 대기열 순번(§7.9)을 설계할 때와 동일합니다 — 동시에 신청이 몰리면 `appliedAt` 값이 같아지거나 순서가 역전될 수 있는 반면, `id`는 `GenerationType.IDENTITY`라 INSERT 순서를 그대로 신뢰할 수 있습니다.
+
 ## 테스트 실행 방법
 ## 미구현 / 제약사항
 
@@ -211,6 +226,7 @@ CONFIRMED에만 기간 제한이 적용됩니다.
 - PENDING 자동 만료 배치: 기한이 지난 PENDING 신청을 자동으로 취소 처리하는 배치 잡입니다. 
 필요성은 확인했으나 구체 구현 방식·기한 값은 아직 미확정입니다
 - 강의 시작일 도래 시 자동 CLOSED 배치: `OPEN`이면서 `startDate`가 지난 강의를 찾아 `close()`를 호출하는 배치 잡입니다. 필요성과 방식은 확정했으나 아직 구현 전입니다
+- `Enrollment` 테이블 인덱스: `id`(PK) 외에 별도 인덱스가 없어 `courseId`/`userId`가 낀 조회는 전부 풀스캔입니다. `findByUserIdOrderByIdDesc`(내 신청 목록) 하나만 보면 `(userId, id)` 인덱스가 도움이 되지만, 이 테이블에서 실제로 가장 자주(신청마다, 그것도 동시성 경합 구간 안에서) 도는 건 `existsByCourseIdAndUserIdAndStatusNot`(중복 신청 체크, `courseId`+`userId` 조건)입니다. 지금 막 추가한 조회 API 하나만 보고 인덱스를 넣으면 정작 더 뜨거운 경로는 그대로 두고 모든 INSERT/UPDATE(`tryReserveSeat`/`releaseSeat`가 도는 경로 포함)에 쓰기 비용만 붙이는 셈이라 넣지 않았습니다. H2 인메모리·소규모 데이터셋인 이 과제 규모에서는 실질적 성능 문제도 없습니다. 인덱스를 넣는다면 이 테이블에 걸리는 쿼리 패턴 전체(`courseId`+`userId`, `id`+`userId`, `userId`+정렬)를 한 번에 검토해서 설계해야 할 대상으로 보고 지금은 범위 밖으로 남겨둡니다
 
 ## AI 활용 범위
 

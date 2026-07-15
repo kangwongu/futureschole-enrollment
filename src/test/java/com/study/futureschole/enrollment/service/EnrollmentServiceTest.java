@@ -8,6 +8,7 @@ import com.study.futureschole.course.domain.Course;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.enrollment.domain.Enrollment;
 import com.study.futureschole.enrollment.domain.EnrollmentStatus;
+import com.study.futureschole.enrollment.dto.EnrollmentResponse;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -198,5 +200,49 @@ class EnrollmentServiceTest {
         assertThatThrownBy(() -> enrollmentService.cancel(enrollmentId, 1L))
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .hasMessage("PENDING/CONFIRMED 상태에서만 취소할 수 있습니다");
+    }
+
+    // ---------- 내 신청 목록 조회 ----------
+
+    @Test
+    void 신청_내역이_있으면_본인_신청_건만_목록으로_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long myEnrollmentId = enrollmentService.create(courseId, 1L);
+        enrollmentService.create(courseId, 2L);
+
+        // when
+        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+
+        // then
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).id()).isEqualTo(myEnrollmentId);
+        assertThat(result.get(0).status()).isEqualTo(EnrollmentStatus.PENDING);
+    }
+
+    @Test
+    void 신청_내역이_없으면_빈_목록이_조회된다() {
+        // when
+        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+
+        // then
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void 여러_건을_신청하면_가장_최근에_신청한_건부터_내림차순으로_조회된다() {
+        // given
+        Long firstCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long secondCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long firstEnrollmentId = enrollmentService.create(firstCourseId, 1L);
+        Long secondEnrollmentId = enrollmentService.create(secondCourseId, 1L);
+
+        // when
+        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+
+        // then
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).id()).isEqualTo(secondEnrollmentId);
+        assertThat(result.get(1).id()).isEqualTo(firstEnrollmentId);
     }
 }

@@ -17,7 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -264,6 +266,29 @@ class EnrollmentControllerTest {
         mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---------- 내 신청 목록 조회 ----------
+
+    @Test
+    void userId로_조회하면_본인_신청_건만_200으로_반환한다() throws Exception {
+        // given
+        Long courseId = createOpenCourse(10);
+        Long myEnrollmentId = createEnrollment(courseId, 1L);
+        createEnrollment(courseId, 2L);
+
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(myEnrollmentId));
+    }
+
+    @Test
+    void userId_파라미터가_없으면_내_신청_목록_조회_요청이_400을_반환한다() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/enrollments"))
                 .andExpect(status().isBadRequest());
     }
 }
