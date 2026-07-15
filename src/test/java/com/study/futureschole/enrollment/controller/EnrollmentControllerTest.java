@@ -181,8 +181,19 @@ class EnrollmentControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
-    // "이미 확정된 건 재확정 → 400" 시나리오는 이 클래스에서 검증하지 않는다: Enrollment 반영이
-    // 커밋 이후 비동기(@Async + AFTER_COMMIT)로 일어나는데, 이 클래스는 @Transactional로 각 테스트를
-    // 롤백시켜서 커밋 자체가 없다 — 비동기 반영이 끝났는지까지 확인하려면 PaymentServiceTest처럼
-    // @Transactional 없이 Awaitility로 기다려야 한다. 해당 시나리오는 PaymentServiceTest에서 검증한다.
+    @Test
+    void 이미_결제가_확정된_신청건을_다시_확정하려_하면_400을_반환한다() throws Exception {
+        // given
+        Long enrollmentId = createEnrollment(createOpenCourse(10), 1L);
+        PaymentConfirmRequest request = new PaymentConfirmRequest(1L);
+        mockMvc.perform(post("/api/enrollments/{id}/confirm", enrollmentId)
+                .contentType("application/json")
+                .content(objectMapper.writeValueAsString(request)));
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/confirm", enrollmentId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
 }

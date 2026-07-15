@@ -30,10 +30,7 @@ public class EnrollmentService {
             throw new InvalidStateTransitionException("모집 중인 강의가 아닙니다");
         }
 
-        // tryReserveSeat는 성공/실패 여부와 무관하게 먼저 실행한다 — 이 course row의 자리를 실제로
-        // 확보하는 트랜잭션은 커밋할 때까지 락을 들고 있으므로, 동시에 들어온 다른 요청은 자기 차례의
-        // tryReserveSeat를 마치기 위해서라도 그 커밋을 기다려야 한다. 그래서 이 뒤의 중복 체크 한 번만으로
-        // 동시 요청까지 안전하게 걸러진다.
+        // DB 원자적 업데이트 방식을 사용해 race condition 문제 해소
         int affected = courseRepository.tryReserveSeat(courseId);
 
         // CANCELLED가 아니면 중복 신청으로 본다 — 취소 후 재신청은 허용한다.

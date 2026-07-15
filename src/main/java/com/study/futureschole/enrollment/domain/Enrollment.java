@@ -42,6 +42,7 @@ public class Enrollment {
 
     // 결제 완료 후, 수강을 확정시킨다
     public void confirm() {
+        // confirm, cancel 을 별도 케이스로 나눠서 예외처리 할 지 / 하나로 퉁칠지
         if (status != EnrollmentStatus.PENDING) {
             throw new InvalidStateTransitionException("PENDING 상태에서만 확정할 수 있습니다");
         }
