@@ -130,4 +130,73 @@ class EnrollmentServiceTest {
         assertThat(enrollmentRepository.findById(secondEnrollmentId).orElseThrow().getStatus())
                 .isEqualTo(EnrollmentStatus.PENDING);
     }
+
+    // ---------- 취소 ----------
+
+    @Test
+    void PENDING_상태의_수강_신청을_취소하면_CANCELLED로_전환되고_강의_정원이_반환된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+
+        // when
+        enrollmentService.cancel(enrollmentId, 1L);
+
+        // then
+        assertThat(enrollmentRepository.findById(enrollmentId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.CANCELLED);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
+    void CONFIRMED_상태의_수강_신청을_취소하면_CANCELLED로_전환되고_강의_정원이_반환된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+        Enrollment enrollment = enrollmentRepository.findById(enrollmentId).orElseThrow();
+        enrollment.confirm();
+        enrollmentRepository.save(enrollment);
+
+        // when
+        enrollmentService.cancel(enrollmentId, 1L);
+
+        // then
+        assertThat(enrollmentRepository.findById(enrollmentId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.CANCELLED);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
+    void 존재하지_않는_수강_신청을_취소하면_EntityNotFoundException이_발생한다() {
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.cancel(999L, 1L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessage("수강 신청 내역을 찾을 수 없습니다: 999");
+    }
+
+    @Test
+    void 본인이_아닌_유저가_취소를_시도하면_EntityNotFoundException이_발생한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+
+        // when & then
+        // id+userId를 함께 조회 조건으로 쓰기 때문에, 존재하지 않는 신청 건과 남의 신청 건을 구분하지 않는다
+        assertThatThrownBy(() -> enrollmentService.cancel(enrollmentId, 2L))
+                .isInstanceOf(EntityNotFoundException.class)
+                .hasMessage("수강 신청 내역을 찾을 수 없습니다: " + enrollmentId);
+    }
+
+    @Test
+    void 이미_CANCELLED된_수강_신청을_다시_취소하면_InvalidStateTransitionException이_발생한다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+        enrollmentService.cancel(enrollmentId, 1L);
+
+        // when & then
+        assertThatThrownBy(() -> enrollmentService.cancel(enrollmentId, 1L))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessage("PENDING/CONFIRMED 상태에서만 취소할 수 있습니다");
+    }
 }

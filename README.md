@@ -157,6 +157,45 @@ CONFIRMED에만 기간 제한이 적용됩니다.
 
 새 락 메커니즘을 추가하는 대신 이미 정원 제어를 위해 걸려 있는 락을 재사용했다는 점에서, 코드 복잡도를 늘리지 않고 두 가지 동시성 문제(정원 초과·중복 신청)를 하나의 장치로 해결한 셈입니다. `EnrollmentConcurrencyTest`에 이 순서가 실제로 안전한지 검증하는 동시성 테스트를 추가했습니다(같은 유저가 30번 동시 신청 → 1건만 성공).
 
+### 결제 확정 — 단순 동기 호출 (이벤트/비동기 구조에서 되돌림)
+
+`POST /api/enrollments/{id}/confirm`(결제 확정, PENDING→CONFIRMED)을 구현하면서 한 차례 방향을 바꿨습니다. 처음엔 "결제 확정이 원인, 수강 확정이 결과"라는 인과관계를 코드 구조로 드러내려고, `PaymentService.confirmPayment()`가 `PaymentConfirmedEvent`를 발행하고 `@Async` + `@TransactionalEventListener(AFTER_COMMIT)` 리스너가 트랜잭션 커밋 이후 별도 스레드에서 `Enrollment.confirm()`을 호출하는 이벤트 기반(비동기) 구조로 구현했습니다. 실무에서 이 구독자 자리가 Kafka 같은 메시지 큐의 컨슈머가 될 거라고 가정하고, 그 비동기 경계를 인메모리 Spring 이벤트로 흉내 낸 것이었습니다.
+
+이후 과제 스펙 원문을 다시 확인해 보니 **"결제 확정 처리(외부 결제 시스템 연동은 불필요 — 단순 상태 변경으로 대체)"** 라고 명시되어 있었습니다. 실제 PG 연동이 없는 이상 "다른 시스템의 응답을 기다린다"거나 "실패를 별도로 보정한다" 같은, 비동기가 필요해지는 지점 자체가 없습니다. `@Async`·이벤트 발행/구독·전용 스레드풀(`AsyncConfig`)은 스펙이 명시적으로 "불필요"라고 한 것을 만들어낸 과한 구현이었다고 판단해, **이벤트/비동기 구조를 걷어내고 `PaymentService.confirmPayment()`가 검증 후 같은 트랜잭션 안에서 `Enrollment.confirm()`을 직접 호출하는 동기 구조로 되돌렸습니다.**
+
+- **`PaymentService.confirmPayment(enrollmentId, userId)`** — 결제 확정 요청의 진입점. 신청 건 존재 여부·본인 확인 후 `Enrollment.confirm()`을 직접 호출합니다(PENDING이 아니면 `Enrollment.confirm()` 자체가 `InvalidStateTransitionException`을 던집니다). 나중에 실제 PG를 붙이게 되면 이 메서드가 웹훅 핸들러가 되고, 그 안에서 PG 응답을 검증하는 로직만 추가하면 됩니다.
+- **패키지 위치**: 처음엔 "실제 로직의 주인이 결제니까 payment 패키지로 분리"하는 방향으로 갔었는데, URI(`/api/enrollments/{id}/confirm`)는 여전히 Enrollment 리소스를 가리키고, 결제 금액·수단·PG 거래ID 같은 별도 상태를 갖는 `Payment` 엔티티 자체가 아직 없어서 "독립된 feature"로 분리하기엔 이르다고 판단해 `enrollment` 패키지 안(`enrollment.service.PaymentService`)에 둡니다. 컨트롤러도 처음엔 `PaymentController`로 따로 뒀다가, 같은 패키지 안에서 굳이 클래스를 나눌 이유가 없어 `EnrollmentController`에 `paymentConfirm()` 메서드로 합쳤습니다(엔드포인트 이름은 도메인 행위를 그대로 드러내도록 `confirm`이 아니라 `paymentConfirm`으로 지음). 나중에 실제 PG 연동으로 `Payment` 엔티티가 생기면 그때 `payment` 패키지와 별도 컨트롤러로 추출하면 됩니다.
+- **되돌리며 같이 정리한 것**: `PaymentConfirmedEvent`, `EnrollmentPaymentConfirmedListener`, 전용 스레드풀(`common/config/AsyncConfig.java`)을 삭제했습니다. `PaymentServiceTest`도 비동기 반영을 기다리려고 쓰던 `Awaitility`(`build.gradle` 의존성 포함)를 걷어내고 다른 서비스 테스트와 동일하게 `@Transactional` 롤백 방식으로 재작성했습니다. 동기 호출이 되면서 `EnrollmentControllerTest`에서 비동기 제약 때문에 비워뒀던 "이미 확정된 건 재확정 → 400" 시나리오도 같은 트랜잭션 안에서 바로 검증할 수 있어 테스트를 추가했습니다.
+
+별도의 `Payment` 엔티티/테이블은 아직 없습니다(저장할 결제 데이터 자체가 없음). 나중에 결제 수단·PG 거래ID·금액을 저장해야 하면 그때 `payment` 패키지를 새로 만들어 `Payment` 엔티티와 `PaymentRepository`를 두고 `PaymentService`가 그걸 채우도록 확장하면 됩니다 — `EnrollmentService`는 건드릴 필요가 없습니다.
+
+### 수강 취소 — 강의 상태와 무관하게 항상 허용, `releaseSeat()`로 정원 반환
+
+`POST /api/enrollments/{id}/cancel`(PENDING/CONFIRMED→CANCELLED)은 결제 확정과 비슷한 흐름을 따르되, 본인 확인 방식은 다릅니다 — `EnrollmentService.cancel(enrollmentId, userId)`가 `EnrollmentRepository.findByIdAndUserIdForUpdate(id, userId)`로 신청 건을 조회(id와 userId를 함께 조건에 걸어 본인 확인까지 한 쿼리로 끝냄, 없으면 `EntityNotFoundException`) → `Enrollment.cancel()`(도메인 메서드가 PENDING/CONFIRMED가 아니면 `InvalidStateTransitionException`) 순으로 처리합니다. `findByIdAndUserIdForUpdate`가 비관적 락을 쓰는 이유는 아래 "동시 이중 취소 방지" 절 참고. 결제 확정 로직이 `PaymentService`로 분리된 것과 달리, 취소는 결제와 무관한 순수 Enrollment 상태 전이라 `EnrollmentService`(신청 생성과 같은 클래스)에 둡니다.
+
+- **강의 상태(`Course.status`)와 무관하게 항상 취소 허용**: 강의가 CLOSED되어 신규 신청이 막힌 뒤라도 이미 신청한 사람은 취소할 수 있어야 한다고 판단해, `cancel()`에는 강의 상태 체크를 넣지 않았습니다. 신청(`create()`)이 `OPEN` 상태만 허용하는 것과는 의도적으로 비대칭입니다.
+- **`CourseRepository.releaseSeat()`**: `tryReserveSeat()`와 대칭되는 원자적 UPDATE(`currentCount - 1`, `WHERE currentCount > 0`)로 정원을 반환합니다. 같은 벌크 UPDATE라 아래 "벌크 UPDATE와 영속성 컨텍스트" 절과 동일한 이유로 `flushAutomatically`/`clearAutomatically`를 그대로 적용했습니다. 원자적 UPDATE를 쓴 이유도 `tryReserveSeat()`와 같습니다 — 같은 강의를 여러 사람이 비슷한 시점에 취소하면 여러 트랜잭션이 동시에 같은 `Course` row의 `currentCount`를 감소시킬 수 있는데, 엔티티를 읽어와 자바에서 감소시킨 뒤 저장하는 방식(read-modify-write)은 락 없이는 두 트랜잭션이 같은 값을 읽고 감소분 하나를 유실(lost update)할 수 있습니다. `currentCount`를 증가·감소 모두 애플리케이션 레이어의 read-modify-write 없이 원자적 UPDATE로만 건드리는 규칙을 유지합니다.
+- 대기열(WAITLISTED)이 아직 없는 현재 구현에서는 취소로 자리가 나도 자동으로 승격시킬 대상이 없어, `releaseSeat()` 호출 자체가 취소 처리의 끝입니다.
+
+### 동시 이중 취소 방지 — 비관적 락
+
+`EnrollmentConcurrencyTest`에 "같은 신청 건을 동시에 여러 번 취소"하는 테스트(더블클릭 시나리오)를 추가했다가 실제로 실패하는 걸 발견했습니다. `Enrollment.cancel()`은 `status != PENDING && status != CONFIRMED`면 예외를 던지지만, 이 체크는 그 인스턴스가 들고 있는 스냅샷 기준이라 아래처럼 동시에 두 트랜잭션이 각자 조회하면 뚫립니다.
+
+```
+스레드 A: SELECT enrollment (status=PENDING) ─┐  둘 다 아직 서로의 커밋을
+스레드 B: SELECT enrollment (status=PENDING) ─┘  못 본 상태(READ_COMMITTED)
+스레드 A: enrollment.cancel() → 체크 통과 → status=CANCELLED (메모리상)
+스레드 B: enrollment.cancel() → 체크 통과 → status=CANCELLED (메모리상, A의 변경을 모름)
+스레드 A, B 둘 다 commit 성공
+```
+
+`EnrollmentRepository.findByIdAndUserIdForUpdate(id, userId)`에 `@Lock(PESSIMISTIC_WRITE)`를 걸어 해결했습니다. 이 락을 도입할지 고민한 이유와 그럼에도 도입한 이유는 다음과 같습니다.
+
+- **락이 막는 문제는 "따닥 이슈" 정도로 작아 보입니다**: 이 락이 잠그는 건 `id`+`userId`로 특정된 신청 건 딱 1개뿐이라, 같은 row를 동시에 두드릴 수 있는 사람은 사실상 "그 신청을 한 본인"뿐입니다. 실수로 취소 버튼을 두 번 누르는 정도가 최대치라 정원 확보(`tryReserveSeat`)처럼 여러 사용자가 같은 강의 row에 몰리는 상황과는 성격이 다릅니다.
+- **동시 처리 성능에 미치는 영향도 거의 없습니다**: 락 대상이 사용자 1명의 신청 건 1개로 한정되므로, 락을 오래 들고 있어도 다른 사용자의 신청·취소·결제 확정에는 전혀 영향을 주지 않습니다. `tryReserveSeat`에서 비관적 락을 배제했던 이유(인기 강의에 수백 명이 몰려 락 대기가 누적된다)가 여기엔 애초에 적용되지 않습니다.
+- **그럼에도 도입한 이유는 `currentCount`가 여러 사용자가 공유하는 값이기 때문입니다**: `Enrollment` row 자체의 경합은 사소하지만, 이 경합이 `releaseSeat()` 호출 횟수로 그대로 번집니다. 락 없이 두 요청이 동시에 통과하면 `enrollment.cancel()`도 두 번, `courseRepository.releaseSeat()`도 두 번 호출됩니다. `releaseSeat()`는 원자적 UPDATE라 그 자체는 안전하지만, "이 취소 건에 대해 한 번만 호출돼야 한다"를 보장하는 장치가 없으면 실제로 취소된 사람은 1명인데 `currentCount`(공용 자원)는 2 줄어들어 존재하지 않는 빈자리가 생깁니다. `Course` 쪽만 아무리 원자적으로 만들어도 "이 특정 취소가 이미 처리됐는지"는 `Course`가 알 방법이 없어서, 결국 `Enrollment` 쪽에도 동시성 제어가 필요합니다.
+- **낙관적 락(`@Version`)도 검토했습니다**: 경합 빈도만 보면 낮아서 낙관적 락도 기술적으로 나쁘지 않은 선택입니다. 다만 (1) `Enrollment`에 동시성 제어만을 위한 `@Version` 필드를 새로 추가해야 하고, (2) 락이 깨졌을 때 나오는 `ObjectOptimisticLockingFailureException`(프레임워크 예외)을 잡아 `InvalidStateTransitionException`으로 번역하는 코드가 필요하며, (3) 무엇보다 낙관적 락에서 진 쪽은 원래 "최신 상태를 다시 읽어 재시도"하는 게 정석인데, 취소는 재시도할 이유가 없는 동작(이미 취소됐으면 그대로 실패 응답하면 끝)이라 낙관적 락의 재시도 모델과 잘 안 맞습니다. 비관적 락은 대기 후 최신 상태를 한 번에 정확히 판정해서 `enrollment.cancel()`이 그대로 올바른 예외를 던지므로, 위 세 가지 추가 비용 없이 해결됩니다.
+
 ### 벌크 UPDATE와 영속성 컨텍스트 — `flushAutomatically`/`clearAutomatically`
 
 `tryReserveSeat()`는 JPQL 벌크 UPDATE라서 실행돼도 영속성 컨텍스트(1차 캐시)에 자동 반영되지 않습니다. 구현 중 실제로 두 가지 문제를 테스트로 발견하고 고쳤습니다.

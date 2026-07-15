@@ -48,4 +48,15 @@ public class EnrollmentService {
         Enrollment enrollment = Enrollment.create(courseId, userId);
         return enrollmentRepository.save(enrollment).getId();
     }
+
+    @Transactional
+    public void cancel(Long enrollmentId, Long userId) {
+        // 비관적 락 방식을 사용해 따닥 이슈를 방지
+        // 따닥 이슈로 인해 강의의 currentCount 가 2회 이상 감소될 수 있는 부분 방어
+        Enrollment enrollment = enrollmentRepository.findByIdAndUserIdForUpdate(enrollmentId, userId)
+                .orElseThrow(() -> new EntityNotFoundException("수강 신청 내역을 찾을 수 없습니다: " + enrollmentId));
+
+        enrollment.cancel();
+        courseRepository.releaseSeat(enrollment.getCourseId());
+    }
 }

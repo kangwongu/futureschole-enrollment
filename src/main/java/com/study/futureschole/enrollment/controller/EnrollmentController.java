@@ -1,6 +1,7 @@
 package com.study.futureschole.enrollment.controller;
 
 import com.study.futureschole.common.response.ApiResponse;
+import com.study.futureschole.enrollment.dto.EnrollmentCancelRequest;
 import com.study.futureschole.enrollment.dto.EnrollmentCreateRequest;
 import com.study.futureschole.enrollment.dto.PaymentConfirmRequest;
 import com.study.futureschole.enrollment.service.EnrollmentService;
@@ -32,6 +33,12 @@ public class EnrollmentController {
     @PostMapping("/{id}/confirm")
     public ApiResponse<Void> paymentConfirm(@PathVariable Long id, @RequestBody @Valid PaymentConfirmRequest request) {
         paymentService.confirmPayment(id, request.userId());
+        return ApiResponse.success(null);
+    }
+
+    @PostMapping("/{id}/cancel")
+    public ApiResponse<Void> cancel(@PathVariable Long id, @RequestBody @Valid EnrollmentCancelRequest request) {
+        enrollmentService.cancel(id, request.userId());
         return ApiResponse.success(null);
     }
 }

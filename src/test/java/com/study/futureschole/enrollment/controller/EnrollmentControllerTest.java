@@ -3,6 +3,7 @@ package com.study.futureschole.enrollment.controller;
 import tools.jackson.databind.ObjectMapper;
 import com.study.futureschole.course.domain.Course;
 import com.study.futureschole.course.repository.CourseRepository;
+import com.study.futureschole.enrollment.dto.EnrollmentCancelRequest;
 import com.study.futureschole.enrollment.dto.EnrollmentCreateRequest;
 import com.study.futureschole.enrollment.dto.PaymentConfirmRequest;
 import org.junit.jupiter.api.Test;
@@ -192,6 +193,75 @@ class EnrollmentControllerTest {
 
         // when & then
         mockMvc.perform(post("/api/enrollments/{id}/confirm", enrollmentId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---------- 취소 ----------
+
+    @Test
+    void 본인의_PENDING_신청건을_취소하면_200을_반환한다() throws Exception {
+        // given
+        Long enrollmentId = createEnrollment(createOpenCourse(10), 1L);
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(1L);
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void userId가_null이면_취소_요청이_400을_반환한다() throws Exception {
+        // given
+        Long enrollmentId = createEnrollment(createOpenCourse(10), 1L);
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(null);
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 존재하지_않는_신청건을_취소하려_하면_400을_반환한다() throws Exception {
+        // given
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(1L);
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", 999L)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 다른_유저의_신청건을_취소하려_하면_400을_반환한다() throws Exception {
+        // given
+        Long enrollmentId = createEnrollment(createOpenCourse(10), 1L);
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(2L);
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 이미_취소된_신청건을_다시_취소하려_하면_400을_반환한다() throws Exception {
+        // given
+        Long enrollmentId = createEnrollment(createOpenCourse(10), 1L);
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(1L);
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
+                .contentType("application/json")
+                .content(objectMapper.writeValueAsString(request)));
+
+        // when & then
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());

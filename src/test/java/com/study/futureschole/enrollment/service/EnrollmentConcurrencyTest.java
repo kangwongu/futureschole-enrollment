@@ -2,6 +2,7 @@ package com.study.futureschole.enrollment.service;
 
 import com.study.futureschole.common.exception.CapacityExceededException;
 import com.study.futureschole.common.exception.DuplicateEnrollmentException;
+import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
@@ -12,6 +13,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -165,5 +168,87 @@ class EnrollmentConcurrencyTest {
         // 중복으로 걸린 요청들은 tryReserveSeat로 늘려놨던 currentCount도 롤백돼야 하므로 1이어야 한다
         assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(1);
         assertThat(enrollmentRepository.findAll()).hasSize(1);
+    }
+
+    @Test
+    void 정원이_20명인_강의에_20명이_신청한_뒤_전원이_동시에_취소하면_전부_성공하고_currentCount가_0으로_돌아온다() throws InterruptedException {
+        // given
+        Long courseId = saveOpenCourse(20);
+        int requestCount = 20;
+        List<Long> enrollmentIds = new ArrayList<>();
+        for (long userId = 1; userId <= requestCount; userId++) {
+            enrollmentIds.add(enrollmentService.create(courseId, userId));
+        }
+
+        ExecutorService executorService = Executors.newFixedThreadPool(10);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(requestCount);
+        AtomicInteger successCount = new AtomicInteger();
+
+        // when
+        for (int i = 0; i < requestCount; i++) {
+            long enrollmentId = enrollmentIds.get(i);
+            long userId = i + 1;
+            executorService.submit(() -> {
+                try {
+                    startLatch.await();
+                    enrollmentService.cancel(enrollmentId, userId);
+                    successCount.incrementAndGet();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+        startLatch.countDown();
+        doneLatch.await();
+        executorService.shutdown();
+
+        // then
+        // releaseSeat()가 원자적 UPDATE가 아니라 엔티티를 읽어와 자바에서 감소시키는 방식이었다면,
+        // 동시에 취소가 몰릴 때 일부 감소분이 유실(lost update)돼 currentCount가 0보다 커질 수 있다.
+        assertThat(successCount.get()).isEqualTo(requestCount);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
+    void 같은_신청_건을_동시에_여러_번_취소해도_1건만_성공하고_currentCount는_한_번만_감소한다() throws InterruptedException {
+        // given
+        // 짧은 시간에 취소 버튼이 동시에 여러 번 클릭된 경우
+        Long courseId = saveOpenCourse(10);
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+
+        int requestCount = 30;
+        ExecutorService executorService = Executors.newFixedThreadPool(10);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(requestCount);
+        AtomicInteger successCount = new AtomicInteger();
+        AtomicInteger invalidStateCount = new AtomicInteger();
+
+        // when
+        for (int i = 0; i < requestCount; i++) {
+            executorService.submit(() -> {
+                try {
+                    startLatch.await();
+                    enrollmentService.cancel(enrollmentId, 1L);
+                    successCount.incrementAndGet();
+                } catch (InvalidStateTransitionException e) {
+                    invalidStateCount.incrementAndGet();  // 이미 취소된 건 재취소는 이 시나리오에서 정상적으로 예상된 결과
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+        startLatch.countDown();
+        doneLatch.await();
+        executorService.shutdown();
+
+        // then
+        assertThat(successCount.get()).isEqualTo(1);
+        assertThat(invalidStateCount.get()).isEqualTo(requestCount - 1);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
     }
 }
