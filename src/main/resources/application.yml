@@ -10,6 +10,9 @@ spring:
   jpa:
     hibernate:
       ddl-auto: create-drop
+    # ddl-auto가 스키마를 만들기 전에 data.sql이 먼저 실행되면 테이블이 없어 실패하므로,
+    # Hibernate 스키마 생성 이후로 데이터 초기화 스크립트 실행 시점을 미룬다.
+    defer-datasource-initialization: true
     properties:
       hibernate:
         format_sql: true

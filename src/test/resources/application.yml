@@ -1,0 +1,9 @@
+# src/main/resources/application.yml에 얹혀지는 테스트 전용 오버라이드.
+# Spring Boot의 data.sql 자동 실행은 클래스패스에 있는 모든 data.sql(main + test)을
+# 함께 실행해버려서, 빈 data.sql을 test 쪽에 둬도 main의 로컬 개발용 시드 데이터가
+# 테스트 DB에도 그대로 들어간다. 테스트는 각 given 단계에서 직접 데이터를 준비하므로
+# 테스트 실행 중에는 data.sql 로딩 자체를 끈다.
+spring:
+  sql:
+    init:
+      mode: never
