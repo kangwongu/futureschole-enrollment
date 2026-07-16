@@ -1,7 +1,6 @@
 package com.study.futureschole.enrollment.service;
 
 import com.study.futureschole.common.exception.AccessDeniedException;
-import com.study.futureschole.common.exception.CapacityExceededException;
 import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
@@ -19,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -40,31 +40,51 @@ public class EnrollmentService {
         // DB 원자적 업데이트 방식을 사용해 race condition 문제 해소
         int affected = courseRepository.tryReserveSeat(courseId);
 
-        // CANCELLED가 아니면 중복 신청으로 본다 — 취소 후 재신청은 허용한다.
-        // affected==0 체크보다 먼저 확인해서, 정원이 꽉 찬 상태에서 이미 신청한 유저가 재신청해도
-        // CapacityExceededException이 아니라 DuplicateEnrollmentException이 나가도록 한다.
+        // CANCELLED가 아닌 상태로 이미 신청했다면 중복 신청으로 본다 — 취소 후 재신청은 허용한다.
         if (enrollmentRepository.existsByCourseIdAndUserIdAndStatusNot(courseId, userId, EnrollmentStatus.CANCELLED)) {
             throw new DuplicateEnrollmentException("이미 신청한 강의입니다");
         }
 
-        // affected 0이면 정원 초과 → 예외를 던져야 Enrollment 저장까지 함께 롤백된다
-        if (affected == 0) {
-            throw new CapacityExceededException("정원이 초과되었습니다");
-        }
+        // affected 0이면 정원 초과 → 좌석을 점유하지 못했으므로 대기열로 저장한다
+        Enrollment enrollment = affected == 0
+                ? Enrollment.createWaitlisted(courseId, userId)
+                : Enrollment.create(courseId, userId);
 
-        Enrollment enrollment = Enrollment.create(courseId, userId);
         return enrollmentRepository.save(enrollment).getId();
     }
 
     @Transactional
     public void cancel(Long enrollmentId, Long userId) {
         // 비관적 락 방식을 사용해 따닥 이슈를 방지
-        // 따닥 이슈로 인해 강의의 currentCount 가 2회 이상 감소될 수 있는 부분 방어
+        // 따닥 이슈로 인해 강의의 수강 인원이 2회 이상 감소될 수 있는 부분 방어
         Enrollment enrollment = enrollmentRepository.findByIdAndUserIdForUpdate(enrollmentId, userId)
                 .orElseThrow(() -> new EntityNotFoundException("수강 신청 내역을 찾을 수 없습니다: " + enrollmentId));
 
+        // WAITLISTED는 애초에 좌석을 점유한 적이 없으므로, 취소 전 상태가 좌석을 점유하고 있었을 때만 반환+승격한다
+        boolean hadSeat = enrollment.getStatus() == EnrollmentStatus.PENDING || enrollment.getStatus() == EnrollmentStatus.CONFIRMED;
+
         enrollment.cancel(LocalDateTime.now());
-        courseRepository.releaseSeat(enrollment.getCourseId());
+
+        // 수강 취소 -> 수강 인원 차감 -> 대기열 1순위가 승격
+        if (hadSeat) {
+            releaseSeatAndPromoteWaitlist(enrollment.getCourseId());
+        }
+    }
+
+    // 비관적 락 방식을 사용해 정합성 유지
+    private void releaseSeatAndPromoteWaitlist(Long courseId) {
+        Course course = courseRepository.findByIdForUpdate(courseId)
+                .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
+
+        // 대기열 1순위 조회
+        Optional<Enrollment> candidate = enrollmentRepository.findFirstByCourseIdAndStatusOrderByIdAsc(courseId, EnrollmentStatus.WAITLISTED);
+
+        // 해당 강의에 대기자가 있다면 승격, 없다면 수강 인원 차감
+        if (candidate.isPresent()) {
+            candidate.get().promote();
+        } else {
+            course.decreaseCurrentCount();
+        }
     }
 
     public Page<EnrollmentResponse> readMyList(Long userId, Pageable pageable) {

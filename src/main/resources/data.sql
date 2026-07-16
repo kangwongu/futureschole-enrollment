@@ -24,7 +24,7 @@ INSERT INTO users (id, name, role) VALUES (16, '수강생14', 'CLASSMATE');
 INSERT INTO users (id, name, role) VALUES (17, '수강생15', 'CLASSMATE');
 
 -- 강의 4개: 정원 꽉참 / 정원 여유 있음 / 오픈 전 / 모집 만료(CLOSED) 각 시나리오 하나씩
--- 강의1: OPEN, 정원이 꽉 찬 강의 (current_count == capacity → 신청 시 CapacityExceededException)
+-- 강의1: OPEN, 정원이 꽉 찬 강의 (current_count == capacity → 신청 시 WAITLISTED로 저장)
 INSERT INTO course (id, title, description, price, capacity, current_count, start_date, end_date, status, creator_id)
 VALUES (1, '깅의1', '설명1', 100000.00, 5, 5, '2026-08-01', '2026-09-30', 'OPEN', 1);
 

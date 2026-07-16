@@ -60,7 +60,7 @@ public class EnrollmentController {
     @GetMapping
     public ApiResponse<Page<EnrollmentResponse>> readMyList(
             @RequestParam Long userId,
-            // appliedAt은 동시 신청 시 값이 같아지거나 역전될 수 있어 정렬 기준으로 부적합(§7.9와 동일한 이유) — id로 최신순 정렬을 기본값으로 삼는다
+            // id로 최신순 정렬을 기본값으로 삼는다
             @ParameterObject @PageableDefault(size = 10, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
         return ApiResponse.success(enrollmentService.readMyList(userId, pageable));
     }
