@@ -9,7 +9,6 @@ import com.study.futureschole.course.dto.CourseCreateRequest;
 import com.study.futureschole.course.dto.CourseResponse;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.user.domain.User;
-import com.study.futureschole.user.domain.UserRole;
 import com.study.futureschole.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -30,7 +29,7 @@ public class CourseService {
         User creator = userRepository.findById(request.creatorId())
                 .orElseThrow(() -> new EntityNotFoundException("유저를 찾을 수 없습니다: " + request.creatorId()));
 
-        if (creator.getRole() != UserRole.CREATOR) {
+        if (!creator.isCreator()) {
             throw new AccessDeniedException("CREATOR 권한을 가진 유저만 강의를 등록할 수 있습니다");
         }
 
@@ -61,7 +60,7 @@ public class CourseService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
 
-        if (!course.getCreatorId().equals(userId)) {
+        if (!course.isOwnedBy(userId)) {
             throw new AccessDeniedException("본인이 등록한 강의만 상태를 변경할 수 있습니다");
         }
 

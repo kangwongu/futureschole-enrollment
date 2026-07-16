@@ -80,4 +80,13 @@ public class Enrollment {
         this.status = EnrollmentStatus.CANCELLED;
         this.cancelledAt = now;
     }
+
+    public boolean isOwnedBy(Long userId) {
+        return this.userId.equals(userId);
+    }
+
+    // PENDING/CONFIRMED는 좌석? 수강자리? 를 점유한 상태
+    public boolean occupiesSeat() {
+        return status == EnrollmentStatus.PENDING || status == EnrollmentStatus.CONFIRMED;
+    }
 }

@@ -31,4 +31,8 @@ public class User {
         user.role = role;
         return user;
     }
+
+    public boolean isCreator() {
+        return role == UserRole.CREATOR;
+    }
 }

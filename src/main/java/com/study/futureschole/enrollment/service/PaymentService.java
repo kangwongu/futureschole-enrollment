@@ -20,7 +20,7 @@ public class PaymentService {
         Enrollment enrollment = enrollmentRepository.findById(enrollmentId)
                 .orElseThrow(() -> new EntityNotFoundException("수강 신청 내역을 찾을 수 없습니다: " + enrollmentId));
 
-        if (!enrollment.getUserId().equals(userId)) {
+        if (!enrollment.isOwnedBy(userId)) {
             throw new AccessDeniedException("본인의 신청 건만 결제를 확정할 수 있습니다");
         }
 

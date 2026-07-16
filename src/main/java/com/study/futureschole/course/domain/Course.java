@@ -81,4 +81,12 @@ public class Course {
     public void decreaseCurrentCount() {
         this.currentCount--;
     }
+
+    public boolean isOwnedBy(Long userId) {
+        return creatorId.equals(userId);
+    }
+
+    public boolean isOpen() {
+        return status == CourseStatus.OPEN;
+    }
 }

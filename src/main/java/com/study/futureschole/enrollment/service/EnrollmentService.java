@@ -5,7 +5,6 @@ import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
-import com.study.futureschole.course.domain.CourseStatus;
 import com.study.futureschole.course.repository.CourseRepository;
 import com.study.futureschole.enrollment.domain.Enrollment;
 import com.study.futureschole.enrollment.domain.EnrollmentStatus;
@@ -33,7 +32,7 @@ public class EnrollmentService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
 
-        if (course.getStatus() != CourseStatus.OPEN) {
+        if (!course.isOpen()) {
             throw new InvalidStateTransitionException("모집 중인 강의가 아닙니다");
         }
 
@@ -61,7 +60,7 @@ public class EnrollmentService {
                 .orElseThrow(() -> new EntityNotFoundException("수강 신청 내역을 찾을 수 없습니다: " + enrollmentId));
 
         // WAITLISTED는 애초에 좌석을 점유한 적이 없으므로, 취소 전 상태가 좌석을 점유하고 있었을 때만 반환+승격한다
-        boolean hadSeat = enrollment.getStatus() == EnrollmentStatus.PENDING || enrollment.getStatus() == EnrollmentStatus.CONFIRMED;
+        boolean hadSeat = enrollment.occupiesSeat();
 
         enrollment.cancel(LocalDateTime.now());
 
@@ -95,7 +94,7 @@ public class EnrollmentService {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
 
-        if (!course.getCreatorId().equals(userId)) {
+        if (!course.isOwnedBy(userId)) {
             throw new AccessDeniedException("본인이 등록한 강의의 수강생만 조회할 수 있습니다");
         }
 
