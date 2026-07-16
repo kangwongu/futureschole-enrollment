@@ -102,4 +102,41 @@ class CourseTest {
         // then
         assertThat(course.getStatus()).isEqualTo(CourseStatus.DRAFT);
     }
+
+    @Test
+    void 강의_생성자_id와_동일한_userId를_전달하면_isOwnedBy가_true를_반환한다() {
+        // given & when
+        Course course = newDraftCourse();
+
+        // then
+        assertThat(course.isOwnedBy(1L)).isTrue();
+    }
+
+    @Test
+    void 강의_생성자_id와_다른_userId를_전달하면_isOwnedBy가_false를_반환한다() {
+        // given & when
+        Course course = newDraftCourse();
+
+        // then
+        assertThat(course.isOwnedBy(2L)).isFalse();
+    }
+
+    @Test
+    void OPEN_상태의_강의는_isOpenForEnrollment가_true를_반환한다() {
+        // given
+        Course course = newDraftCourse();
+        course.open();
+
+        // when & then
+        assertThat(course.isOpen()).isTrue();
+    }
+
+    @Test
+    void OPEN이_아닌_상태의_강의는_isOpenForEnrollment가_false를_반환한다() {
+        // given & when
+        Course course = newDraftCourse();
+
+        // then
+        assertThat(course.isOpen()).isFalse();
+    }
 }

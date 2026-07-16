@@ -18,4 +18,22 @@ class UserTest {
         assertThat(classmate.getName()).isEqualTo("이수강");
         assertThat(classmate.getRole()).isEqualTo(UserRole.CLASSMATE);
     }
+
+    @Test
+    void CREATOR_role의_유저는_isCreator가_true를_반환한다() {
+        // given & when
+        User creator = User.create("김강사", UserRole.CREATOR);
+
+        // then
+        assertThat(creator.isCreator()).isTrue();
+    }
+
+    @Test
+    void CLASSMATE_role의_유저는_isCreator가_false를_반환한다() {
+        // given & when
+        User classmate = User.create("이수강", UserRole.CLASSMATE);
+
+        // then
+        assertThat(classmate.isCreator()).isFalse();
+    }
 }
