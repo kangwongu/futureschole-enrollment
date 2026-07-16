@@ -281,8 +281,9 @@ class EnrollmentControllerTest {
         // when & then
         mockMvc.perform(get("/api/enrollments").param("userId", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].id").value(myEnrollmentId));
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(myEnrollmentId))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
     }
 
     @Test
@@ -290,5 +291,18 @@ class EnrollmentControllerTest {
         // when & then
         mockMvc.perform(get("/api/enrollments"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void page가_음수이면_내_신청_목록_조회는_첫_페이지로_보정되어_200을_반환한다() throws Exception {
+        // given
+        Long courseId = createOpenCourse(10);
+        Long myEnrollmentId = createEnrollment(courseId, 1L);
+
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1").param("page", "-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.number").value(0))
+                .andExpect(jsonPath("$.data.content[0].id").value(myEnrollmentId));
     }
 }

@@ -13,11 +13,12 @@ import com.study.futureschole.enrollment.domain.EnrollmentStatus;
 import com.study.futureschole.enrollment.dto.EnrollmentResponse;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -66,13 +67,11 @@ public class EnrollmentService {
         courseRepository.releaseSeat(enrollment.getCourseId());
     }
 
-    public List<EnrollmentResponse> readMyList(Long userId) {
-        return enrollmentRepository.findByUserIdOrderByIdDesc(userId).stream()
-                .map(EnrollmentResponse::from)
-                .toList();
+    public Page<EnrollmentResponse> readMyList(Long userId, Pageable pageable) {
+        return enrollmentRepository.findByUserId(userId, pageable).map(EnrollmentResponse::from);
     }
 
-    public List<EnrollmentResponse> readByCourse(Long courseId, Long userId) {
+    public Page<EnrollmentResponse> readByCourse(Long courseId, Long userId, Pageable pageable) {
         Course course = courseRepository.findById(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
 
@@ -80,8 +79,6 @@ public class EnrollmentService {
             throw new AccessDeniedException("본인이 등록한 강의의 수강생만 조회할 수 있습니다");
         }
 
-        return enrollmentRepository.findByCourseIdOrderByIdDesc(courseId).stream()
-                .map(EnrollmentResponse::from)
-                .toList();
+        return enrollmentRepository.findByCourseId(courseId, pageable).map(EnrollmentResponse::from);
     }
 }

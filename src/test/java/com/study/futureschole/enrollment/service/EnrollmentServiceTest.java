@@ -14,12 +14,14 @@ import com.study.futureschole.enrollment.repository.EnrollmentRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -214,21 +216,22 @@ class EnrollmentServiceTest {
         enrollmentService.create(courseId, 2L);
 
         // when
-        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, PageRequest.of(0, 10));
 
         // then
-        assertThat(result).hasSize(1);
-        assertThat(result.get(0).id()).isEqualTo(myEnrollmentId);
-        assertThat(result.get(0).status()).isEqualTo(EnrollmentStatus.PENDING);
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(myEnrollmentId);
+        assertThat(result.getContent().get(0).status()).isEqualTo(EnrollmentStatus.PENDING);
     }
 
     @Test
     void 신청_내역이_없으면_빈_목록이_조회된다() {
         // when
-        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, PageRequest.of(0, 10));
 
         // then
-        assertThat(result).isEmpty();
+        assertThat(result.getContent()).isEmpty();
+        assertThat(result.getTotalElements()).isZero();
     }
 
     @Test
@@ -240,12 +243,34 @@ class EnrollmentServiceTest {
         Long secondEnrollmentId = enrollmentService.create(secondCourseId, 1L);
 
         // when
-        List<EnrollmentResponse> result = enrollmentService.readMyList(1L);
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L,
+                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "id")));
 
         // then
-        assertThat(result).hasSize(2);
-        assertThat(result.get(0).id()).isEqualTo(secondEnrollmentId);
-        assertThat(result.get(1).id()).isEqualTo(firstEnrollmentId);
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent().get(0).id()).isEqualTo(secondEnrollmentId);
+        assertThat(result.getContent().get(1).id()).isEqualTo(firstEnrollmentId);
+    }
+
+    @Test
+    void 두_번째_페이지를_요청하면_그_다음_신청_건들이_조회된다() {
+        // given
+        Long firstCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long secondCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long thirdCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        enrollmentService.create(firstCourseId, 1L);
+        Long secondEnrollmentId = enrollmentService.create(secondCourseId, 1L);
+        enrollmentService.create(thirdCourseId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L,
+                PageRequest.of(1, 1, Sort.by(Sort.Direction.DESC, "id")));
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(secondEnrollmentId);
+        assertThat(result.getTotalElements()).isEqualTo(3);
+        assertThat(result.getTotalPages()).isEqualTo(3);
     }
 
     // ---------- 크리에이터 수강생 목록 조회 ----------
@@ -258,12 +283,13 @@ class EnrollmentServiceTest {
         Long secondEnrollmentId = enrollmentService.create(courseId, 2L);
 
         // when
-        List<EnrollmentResponse> result = enrollmentService.readByCourse(courseId, 1L);
+        Page<EnrollmentResponse> result = enrollmentService.readByCourse(courseId, 1L,
+                PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "id")));
 
         // then
-        assertThat(result).hasSize(2);
-        assertThat(result.get(0).id()).isEqualTo(secondEnrollmentId);
-        assertThat(result.get(1).id()).isEqualTo(firstEnrollmentId);
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent().get(0).id()).isEqualTo(secondEnrollmentId);
+        assertThat(result.getContent().get(1).id()).isEqualTo(firstEnrollmentId);
     }
 
     @Test
@@ -272,7 +298,7 @@ class EnrollmentServiceTest {
         Long courseId = courseRepository.save(newOpenCourse(10)).getId();
 
         // when & then
-        assertThatThrownBy(() -> enrollmentService.readByCourse(courseId, 2L))
+        assertThatThrownBy(() -> enrollmentService.readByCourse(courseId, 2L, PageRequest.of(0, 10)))
                 .isInstanceOf(AccessDeniedException.class)
                 .hasMessage("본인이 등록한 강의의 수강생만 조회할 수 있습니다");
     }
@@ -280,7 +306,7 @@ class EnrollmentServiceTest {
     @Test
     void 존재하지_않는_강의의_수강생_목록을_조회하면_EntityNotFoundException이_발생한다() {
         // when & then
-        assertThatThrownBy(() -> enrollmentService.readByCourse(999L, 1L))
+        assertThatThrownBy(() -> enrollmentService.readByCourse(999L, 1L, PageRequest.of(0, 10)))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessage("강의를 찾을 수 없습니다: 999");
     }

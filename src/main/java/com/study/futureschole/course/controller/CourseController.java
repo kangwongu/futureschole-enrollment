@@ -12,6 +12,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -62,7 +67,11 @@ public class CourseController {
 
     @Operation(summary = "수강생 목록 조회", description = "강의 생성자가 본인 강의의 수강 신청 내역을 조회합니다.")
     @GetMapping("/{id}/enrollments")
-    public ApiResponse<List<EnrollmentResponse>> readEnrollments(@PathVariable Long id, @RequestParam Long userId) {
-        return ApiResponse.success(enrollmentService.readByCourse(id, userId));
+    public ApiResponse<Page<EnrollmentResponse>> readEnrollments(
+            @PathVariable Long id,
+            @RequestParam Long userId,
+            // id로 최신순 정렬을 기본값으로 삼는다
+            @ParameterObject @PageableDefault(size = 10, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
+        return ApiResponse.success(enrollmentService.readByCourse(id, userId, pageable));
     }
 }

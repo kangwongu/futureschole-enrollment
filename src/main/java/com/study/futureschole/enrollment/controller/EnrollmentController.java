@@ -11,6 +11,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,8 +25,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @Tag(name = "Enrollment", description = "수강 신청/결제 확정/취소/내역 조회 API")
 @RestController
@@ -55,7 +58,10 @@ public class EnrollmentController {
 
     @Operation(summary = "내 수강 신청 목록 조회", description = "특정 유저의 수강 신청 목록을 조회합니다.")
     @GetMapping
-    public ApiResponse<List<EnrollmentResponse>> readMyList(@RequestParam Long userId) {
-        return ApiResponse.success(enrollmentService.readMyList(userId));
+    public ApiResponse<Page<EnrollmentResponse>> readMyList(
+            @RequestParam Long userId,
+            // appliedAt은 동시 신청 시 값이 같아지거나 역전될 수 있어 정렬 기준으로 부적합(§7.9와 동일한 이유) — id로 최신순 정렬을 기본값으로 삼는다
+            @ParameterObject @PageableDefault(size = 10, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
+        return ApiResponse.success(enrollmentService.readMyList(userId, pageable));
     }
 }
