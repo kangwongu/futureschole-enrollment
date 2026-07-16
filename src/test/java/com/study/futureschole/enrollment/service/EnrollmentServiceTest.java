@@ -1,7 +1,6 @@
 package com.study.futureschole.enrollment.service;
 
 import com.study.futureschole.common.exception.AccessDeniedException;
-import com.study.futureschole.common.exception.CapacityExceededException;
 import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.EntityNotFoundException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
@@ -84,15 +83,17 @@ class EnrollmentServiceTest {
     }
 
     @Test
-    void 정원이_가득_찬_강의에_신청하면_CapacityExceededException이_발생한다() {
+    void 정원이_가득_찬_강의에_신청하면_WAITLISTED_상태로_저장된다() {
         // given
         Long courseId = courseRepository.save(newOpenCourse(1)).getId();
         enrollmentService.create(courseId, 1L);
 
-        // when & then
-        assertThatThrownBy(() -> enrollmentService.create(courseId, 2L))
-                .isInstanceOf(CapacityExceededException.class)
-                .hasMessage("정원이 초과되었습니다");
+        // when
+        Long waitlistedId = enrollmentService.create(courseId, 2L);
+
+        // then
+        assertThat(enrollmentRepository.findById(waitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.WAITLISTED);
     }
 
     @Test
@@ -203,7 +204,70 @@ class EnrollmentServiceTest {
         // when & then
         assertThatThrownBy(() -> enrollmentService.cancel(enrollmentId, 1L))
                 .isInstanceOf(InvalidStateTransitionException.class)
-                .hasMessage("PENDING/CONFIRMED 상태에서만 취소할 수 있습니다");
+                .hasMessage("PENDING/CONFIRMED/WAITLISTED 상태에서만 취소할 수 있습니다");
+    }
+
+    @Test
+    void 정원이_찬_강의에서_PENDING_신청을_취소하면_대기_1순위가_PENDING으로_승격된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        Long pendingId = enrollmentService.create(courseId, 1L);
+        Long waitlistedId = enrollmentService.create(courseId, 2L);
+
+        // when
+        enrollmentService.cancel(pendingId, 1L);
+
+        // then
+        assertThat(enrollmentRepository.findById(waitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.PENDING);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 대기자가_여러_명일_때_취소하면_id가_가장_작은_대기자가_승격된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        Long pendingId = enrollmentService.create(courseId, 1L);
+        Long firstWaitlistedId = enrollmentService.create(courseId, 2L);
+        Long secondWaitlistedId = enrollmentService.create(courseId, 3L);
+
+        // when
+        enrollmentService.cancel(pendingId, 1L);
+
+        // then
+        assertThat(enrollmentRepository.findById(firstWaitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.PENDING);
+        assertThat(enrollmentRepository.findById(secondWaitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.WAITLISTED);
+    }
+
+    @Test
+    void 대기자가_없는_강의에서_취소하면_승격_없이_강의_정원만_차감된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long enrollmentId = enrollmentService.create(courseId, 1L);
+
+        // when
+        enrollmentService.cancel(enrollmentId, 1L);
+
+        // then
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
+    void WAITLISTED_상태의_신청을_취소하면_좌석_반환이나_승격이_일어나지_않는다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        enrollmentService.create(courseId, 1L);
+        Long waitlistedId = enrollmentService.create(courseId, 2L);
+
+        // when
+        enrollmentService.cancel(waitlistedId, 2L);
+
+        // then
+        assertThat(enrollmentRepository.findById(waitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.CANCELLED);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(1);
     }
 
     // ---------- 내 신청 목록 조회 ----------

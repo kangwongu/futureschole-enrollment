@@ -1,10 +1,11 @@
 package com.study.futureschole.enrollment.service;
 
-import com.study.futureschole.common.exception.CapacityExceededException;
 import com.study.futureschole.common.exception.DuplicateEnrollmentException;
 import com.study.futureschole.common.exception.InvalidStateTransitionException;
 import com.study.futureschole.course.domain.Course;
 import com.study.futureschole.course.repository.CourseRepository;
+import com.study.futureschole.enrollment.domain.Enrollment;
+import com.study.futureschole.enrollment.domain.EnrollmentStatus;
 import com.study.futureschole.enrollment.repository.EnrollmentRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -53,7 +54,7 @@ class EnrollmentConcurrencyTest {
     }
 
     @Test
-    void 정원이_20명인_강의에_200명이_동시에_신청하면_정확히_20명만_성공하고_나머지는_정원_초과로_실패한다() throws InterruptedException {
+    void 정원이_20명인_강의에_200명이_동시에_신청하면_전원_성공하고_20명은_PENDING_180명은_WAITLISTED로_저장된다() throws InterruptedException {
         // given
         Long courseId = saveOpenCourse(20);
 
@@ -62,7 +63,6 @@ class EnrollmentConcurrencyTest {
         CountDownLatch startLatch = new CountDownLatch(1);            // 모든 스레드를 한 번에 출발시키기 위한 래치
         CountDownLatch doneLatch = new CountDownLatch(requestCount);  // 200건이 전부 끝날 때까지 대기하기 위한 래치
         AtomicInteger successCount = new AtomicInteger();
-        AtomicInteger capacityExceededCount = new AtomicInteger();
 
         // when
         for (long userId = 1; userId <= requestCount; userId++) {
@@ -72,8 +72,6 @@ class EnrollmentConcurrencyTest {
                     startLatch.await();  // 모든 스레드가 동시에 create()를 호출하도록
                     enrollmentService.create(courseId, applicantId);
                     successCount.incrementAndGet();
-                } catch (CapacityExceededException e) {
-                    capacityExceededCount.incrementAndGet();  // 정원 초과는 이 시나리오에서 정상적으로 예상된 결과
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } finally {
@@ -86,10 +84,12 @@ class EnrollmentConcurrencyTest {
         executorService.shutdown();
 
         // then
-        assertThat(successCount.get()).isEqualTo(20);
-        assertThat(capacityExceededCount.get()).isEqualTo(requestCount - 20);
+        assertThat(successCount.get()).isEqualTo(requestCount);
         assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(20);
-        assertThat(enrollmentRepository.findAll()).hasSize(20);
+        List<Enrollment> enrollments = enrollmentRepository.findAll();
+        assertThat(enrollments).hasSize(requestCount);
+        assertThat(enrollments.stream().filter(e -> e.getStatus() == EnrollmentStatus.PENDING).count()).isEqualTo(20);
+        assertThat(enrollments.stream().filter(e -> e.getStatus() == EnrollmentStatus.WAITLISTED).count()).isEqualTo(180);
     }
 
     @Test
@@ -250,5 +250,74 @@ class EnrollmentConcurrencyTest {
         assertThat(successCount.get()).isEqualTo(1);
         assertThat(invalidStateCount.get()).isEqualTo(requestCount - 1);
         assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
+    void 정원이_20명인_강의에서_PENDING_20명이_동시에_취소하면_대기자_상위_20명만_중복_없이_승격된다() throws InterruptedException {
+        // given
+        Long courseId = saveOpenCourse(20);
+        int pendingCount = 20;
+        int waitlistedCount = 30;
+
+        List<Long> pendingEnrollmentIds = new ArrayList<>();
+        for (long userId = 1; userId <= pendingCount; userId++) {
+            pendingEnrollmentIds.add(enrollmentService.create(courseId, userId));
+        }
+        // 정원이 이미 찬 뒤라 여기서부터는 전부 대기열로 들어간다
+        List<Long> waitlistedEnrollmentIds = new ArrayList<>();
+        for (long userId = pendingCount + 1; userId <= pendingCount + waitlistedCount; userId++) {
+            waitlistedEnrollmentIds.add(enrollmentService.create(courseId, userId));
+        }
+
+        ExecutorService executorService = Executors.newFixedThreadPool(10);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(pendingCount);
+        AtomicInteger successCount = new AtomicInteger();
+
+        // when
+        // PENDING 20명이 동시에 취소
+        for (int i = 0; i < pendingCount; i++) {
+            long enrollmentId = pendingEnrollmentIds.get(i);
+            long userId = i + 1;
+            executorService.submit(() -> {
+                try {
+                    startLatch.await();
+                    enrollmentService.cancel(enrollmentId, userId);
+                    successCount.incrementAndGet();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+        startLatch.countDown();
+        doneLatch.await();
+        executorService.shutdown();
+
+        // then
+        assertThat(successCount.get()).isEqualTo(pendingCount);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(pendingCount);
+
+        // 대기열에서 승격한 인원들
+        List<Long> expectedPromotedIds = waitlistedEnrollmentIds.subList(0, pendingCount);
+        // 대기열에 남아있는 인원들
+        List<Long> expectedStillWaitingIds = waitlistedEnrollmentIds.subList(pendingCount, waitlistedCount);
+
+        long promotedCount = enrollmentRepository.findAllById(expectedPromotedIds).stream()
+                .filter(e -> e.getStatus() == EnrollmentStatus.PENDING)
+                .count();
+        assertThat(promotedCount).isEqualTo(pendingCount);
+
+        long stillWaitlistedCount = enrollmentRepository.findAllById(expectedStillWaitingIds).stream()
+                .filter(e -> e.getStatus() == EnrollmentStatus.WAITLISTED)
+                .count();
+        assertThat(stillWaitlistedCount).isEqualTo(waitlistedCount - pendingCount);
+
+        // 전체 기준으로도 정확히 pendingCount 명만 PENDING인지 확인해 중복 승격 여부를 재차 검증한다
+        long totalPendingAfter = enrollmentRepository.findAll().stream()
+                .filter(e -> e.getStatus() == EnrollmentStatus.PENDING)
+                .count();
+        assertThat(totalPendingAfter).isEqualTo(pendingCount);
     }
 }

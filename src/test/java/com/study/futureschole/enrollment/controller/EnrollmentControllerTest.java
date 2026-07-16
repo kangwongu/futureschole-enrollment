@@ -97,7 +97,7 @@ class EnrollmentControllerTest {
     // ---------- 정원 초과 ----------
 
     @Test
-    void 정원이_가득_찬_강의에_신청하면_수강_신청_요청이_400을_반환한다() throws Exception {
+    void 정원이_가득_찬_강의에_신청하면_WAITLISTED로_저장되어_수강_신청_요청이_201을_반환한다() throws Exception {
         // given
         Long courseId = createOpenCourse(1);
         EnrollmentCreateRequest first = new EnrollmentCreateRequest(courseId, 1L);
@@ -110,7 +110,7 @@ class EnrollmentControllerTest {
         mockMvc.perform(post("/api/enrollments")
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(second)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isCreated());
     }
 
     // ---------- 중복 신청 ----------
