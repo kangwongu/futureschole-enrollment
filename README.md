@@ -1,6 +1,6 @@
 ## 프로젝트 개요
 
-퓨쳐스콜레 채용 코딩테스트 제출물로 구현한 강의 수강 신청 시스템 백엔드입니다. 강의(Course) 등록·조회와 수강 신청(Enrollment)의 상태 전이(PENDING→CONFIRMED→CANCELLED), 그리고 동시에 여러 명이 마지막 자리를 신청하는 상황에서의 정원 초과 방지가 핵심 과제입니다.
+퓨쳐스콜레 채용 과제 제출물입니다. 강의(Course) 등록·조회와 수강 신청(Enrollment)의 상태 전이(PENDING→CONFIRMED→CANCELLED), 그리고 동시에 여러 명이 마지막 자리를 신청하는 상황에서의 정원 초과 방지가 핵심 과제입니다.
 
 ## 기술 스택
 
@@ -8,6 +8,7 @@
 - Spring Data JPA + H2(인메모리)
 - Lombok
 - Spring Validation(`spring-boot-starter-validation`)
+- API 문서: springdoc-openapi(Swagger UI)
 - 테스트: JUnit5 + AssertJ (테스트 작성 컨벤션은 `.claude/rules/testing.md` 참고)
 
 ## 실행 방법
@@ -29,15 +30,40 @@
 
   | id | 상태 | 정원/현재인원 | 시나리오 |
   |---|---|---|---|
-  | 1 | OPEN | 5 / 5 | 정원이 꽉 찬 강의 → 신청 시 `CAPACITY_EXCEEDED` |
+  | 1 | OPEN | 5 / 5 | 정원이 꽉 찬 강의 → 신청 시 대기열(WAITLISTED)로 등록 |
   | 2 | OPEN | 5 / 0 | 정원이 남아있는 강의 → 신청 성공 |
   | 3 | DRAFT | 5 / 0 | 아직 오픈 전인 강의 → 신청 시 `INVALID_STATE_TRANSITION` |
   | 4 | CLOSED | 15 / 12 | 모집이 만료된 강의 → 신청 시 `INVALID_STATE_TRANSITION` |
 
-- 강의1은 수강생(id 3~7) 5명이 이미 `CONFIRMED`로 수강 중인 상태로 시딩되어 있어(정원 5/5와 정합), 별도 신청 없이 바로 "이미 수강 중" 시나리오를 확인할 수 있습니다.
+- 이 5건의 `confirmed_at`은 `2026-07-10`으로 고정 시딩되어 있어, 결제 확정 후 7일 취소 기간 제한에 따라 그 이후 시점에 취소를 시도하면 `CANCELLATION_PERIOD_EXPIRED`가 발생할 수 있습니다.
 - `./gradlew test`로 테스트를 돌릴 때는 이 시드 데이터가 로드되지 않습니다(`src/test/resources/application.yml`의 `spring.sql.init.mode: never`) — 각 테스트는 given 단계에서 직접 데이터를 준비합니다.
 
 ## API 목록 및 예시
+
+전체 API의 상세 요청/응답 스펙은 Swagger UI(`http://localhost:8080/api-docs`, 앱 실행 중 접속 가능)에서 확인할 수 있습니다. 아래는 엔드포인트 목록입니다.
+
+### Course (강의)
+
+| Method | URI | 설명 |
+|---|---|---|
+| POST | `/api/classes` | 강의 등록 (크리에이터만 가능) |
+| GET | `/api/classes?status=` | 강의 목록 조회 (status로 필터링, 생략 시 전체) |
+| GET | `/api/classes/{id}` | 강의 상세 조회 |
+| PUT | `/api/classes/{id}/status` | 강의 상태 변경 (예: DRAFT→OPEN, 강의 생성자 본인만) |
+| GET | `/api/classes/{id}/enrollments?userId=&page=&size=&sort=` | 수강생 목록 조회 (강의 생성자 본인만, 페이지네이션) |
+
+### Enrollment (수강 신청)
+
+| Method | URI | 설명 |
+|---|---|---|
+| POST | `/api/enrollments` | 수강 신청 (정원 초과 시 대기열(WAITLISTED) 등록) |
+| POST | `/api/enrollments/{id}/confirm` | 결제 확정 (PENDING→CONFIRMED) |
+| POST | `/api/enrollments/{id}/cancel` | 수강 취소 (PENDING/CONFIRMED→CANCELLED, 취소로 자리가 나면 대기열 1순위 자동 승격, 강의가 OPEN일 때만) |
+| GET | `/api/enrollments?userId=&status=&page=&size=&sort=` | 내 수강 신청 목록 조회 (기본은 CANCELLED 포함 전체 이력, status로 특정 상태만 필터링 가능) |
+
+- 인증/인가는 간소화되어 있어 `userId`를 요청 파라미터 또는 바디로 직접 전달합니다(자세한 이유는 아래 "크리에이터/클래스메이트 구분 — 간소화된 인증" 참고).
+- 모든 응답은 공통 포맷 `ApiResponse`(`success`/`code`/`message`/`data`)로 감싸져 있고, 실패 시 `code`(`ErrorCode`)·`message`로 원인을 구분합니다(HTTP 상태 코드를 세분화하지 않은 이유는 아래 "미구현/제약사항" 참고).
+
 ## 데이터 모델 설명
 
 ### Course (강의)
@@ -54,18 +80,15 @@
 | status | CourseStatus | `DRAFT → OPEN → CLOSED` |
 | creatorId | Long | 강의를 만든 User의 id |
 
-- 상태 전이는 `open()`(DRAFT→OPEN), `close()`(OPEN→CLOSED) 두 메서드로만 캡슐화되어 있고, `close()`는 강사 수동 호출과 배치 자동 호출(강의 시작일 도래)이 공유합니다. 정원 도달은 CLOSED 트리거가 아닙니다 — 자세한 이유는 아래 "설계 결정과 이유"의 CLOSED 관련 항목 참고.
-
 ### Enrollment (수강 신청)
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| id | Long | PK, IDENTITY (대기열 구현 시 신청 순번 기준) |
+| id | Long | PK, IDENTITY (대기열 순번 기준) |
 | courseId / userId | Long | 대상 Course / User의 id |
-| status | EnrollmentStatus | `PENDING → CONFIRMED → CANCELLED` |
+| status | EnrollmentStatus | `PENDING → CONFIRMED → CANCELLED`, 정원 초과 시 `WAITLISTED`로 등록되었다가 강의가 OPEN인 동안 자리가 나면 `PENDING`으로 승격(CLOSED 이후엔 승격하지 않음 — 이유는 아래 "설계 결정과 이유" 참고) |
 | appliedAt / confirmedAt / cancelledAt | LocalDateTime | 각 상태 전이 시점 |
 
-- 상태 전이는 `confirm()`(PENDING→CONFIRMED), `cancel()`(PENDING/CONFIRMED→CANCELLED) 메서드로 캡슐화되어 있습니다.
 
 ### User
 
@@ -77,161 +100,121 @@
 
 ## 요구사항 해석 및 가정
 
-### 정원 카운트에 PENDING 포함
+**Enrollment 관련 해석**
 
-정원(capacity)을 계산할 때 결제 확정(CONFIRMED)뿐 아니라 결제 대기(PENDING) 상태도 포함해서 카운트하는 것으로 해석했습니다.
+- 정원 카운트: PENDING+CONFIRMED 합산
+- PENDING 취소: 기간 제한 없음. CONFIRMED(결제 완료)에만 7일 제한 적용.
+- 재신청: CANCELLED 이후 재신청 허용. 취소는 신청 자격 영구 상실이 아니라는 판단. 중복 방지 검사는 "CANCELLED가 아닌 신청 존재 여부"만 확인.
+- 신청 목록 조회(GET /api/enrollments?userId=&status=): 기본은 CANCELLED 포함 전체 이력 반환. "신청 목록"이 아닌 "신청 이력" 성격으로 해석해, 결제 대기·취소 이력도 유용한 정보로 보고 기본값은 유지. 특정 상태만 보고 싶으면 status 파라미터로 선택적 필터링 가능.
+- 결제 확정(confirmPayment): 강의가 OPEN 상태일 때만 허용. 신청 이후 강의가 CLOSED로 마감됐을 수 있어 확정 시점에 강의 상태를 다시 검증.
+- 정원 초과 시 대기열로 이동 처리(선택 구현 항목): 수강 신청 시 정원이 이미 찼으면 예외로 거부하지 않고 WAITLISTED(대기열)로 등록. 대기 순서는 id(먼저 신청한 순) 기준 선착순이고, 취소로 자리가 나면 대기 1순위가 자동으로 PENDING 승격됨.
+- 수강 취소자 발생 시, 대기열에서 승격: 취소 자체는 허용하지만, 이후 대기열 승격은 강의가 OPEN일 때만 실행. 강의 CLOSED 이후엔 수강 확정을 위해선 강의 OPEN 상태를 요구하므로, 승격까지 허용하면 영원히 결제할 수 없는 PENDING만 남기 때문.
 
-- **오버부킹 방지**: CONFIRMED만 카운트하면 PENDING 신청이 정원과 무관하게 무제한으로 쌓일 수 있고, 이후 다수가 한꺼번에 결제를 시도하면 실제 정원보다 훨씬 많은 인원이 확정을 노리는 상황이 생길 수 있다고 생각했습니다..
-- **PENDING = 신청 의사 표시**: DB에 PENDING으로 적재된 시점에 이미 "신청"이라는 행위가 발생한 것이므로, 그 순간 자리를 확보해 주는 것이 자연스럽다고 판단했습니다.
+**Course 관련 해석**
 
-### PENDING 취소는 기간 제한 없음
+- 시작일=종료일 허용: 당일치기 강의 가능성 고려, 별도 검증 제약 없음.
+- 강의 당일 등록은 안된다고 가정
+- 강의 등록: 크리에이터만 가능. creatorId로 role=CREATOR 검증. 이후 API들은 creatorId 일치만으로 CREATOR 권한을 확인.
+- 강의 상태 변경(PUT /status): 강의 생성자 본인만 가능
+- 강의 시작일 도래 -> 강의 상태 CLOSED 변경: 강의 시작일이 되면 더이상 모집하지 않는다고 가정
 
-요구사항에는 "확정(CONFIRMED) 후 취소 가능, 기간 제한 있음(예: 결제 후 7일)"만 명시되어 있고, 결제 전(PENDING) 상태의 취소는 언급이 없습니다. 
-PENDING은 아직 결제하지 않은 상태이므로 기간 제한 개념 자체가 맞지 않는다고 판단해, **PENDING은 기간 제한 없이 언제든 취소 가능**하도록 해석했습니다. 
-CONFIRMED에만 기간 제한이 적용됩니다.
+**인증/권한 관련 해석**
 
-### 취소한 수강 신청은 재신청 가능
-
-요구사항에 명시되어 있지는 않지만, 신청을 취소(CANCELLED)한 수강자가 같은 강의에 다시 신청할 수 있어야 한다고 판단해 그렇게 구현했습니다. 취소는 "신청 의사 철회"일 뿐 "그 강의에 대한 신청 자격 영구 상실"로 볼 근거가 없고, 마음이 바뀌어 다시 듣고 싶어진 수강자를 막을 이유가 없다고 봤습니다. 그래서 동일 유저 중복 신청 방지 검사는 "CANCELLED가 아닌 신청이 이미 있는가"만 확인하도록 구현했고(아래 "동일 유저의 중복 신청 방지" 참고), CANCELLED 상태는 검사 대상에서 제외됩니다. `EnrollmentServiceTest`에 취소 후 재신청이 정상적으로 허용되는지 확인하는 테스트를 추가했습니다.
-
-### 강의 시작일 = 종료일 허용
-
-`startDate`와 `endDate`가 같은 값이어도 되는 것으로 해석했습니다(`CourseCreateRequest`에 둘의 대소 관계를 검증하는 제약을 걸지 않았습니다). 하루짜리 "당일치기" 강의가 있을 수 있다고 봐서, `endDate`가 `startDate`보다 반드시 이후여야 한다고 좁게 해석하지 않았습니다.
-
-### 내 신청 목록 조회에는 CANCELLED도 포함
-
-`GET /api/enrollments?userId=`(내 신청 목록)에서 상태로 필터링하지 않고 PENDING/CONFIRMED/CANCELLED를 전부 보여주는 것으로 해석했습니다. 요구사항에 "취소한 신청 건도 목록에 보여야 한다"는 언급은 없지만, 반대로 "취소 건은 숨겨야 한다"는 언급도 없습니다. 이 API는 "신청 목록"이 아니라 "신청 이력" 성격에 더 가깝다고 봤습니다 — `EnrollmentResponse`가 애초에 `status`와 `cancelledAt`을 노출하도록 설계돼 있는 것 자체가, 취소된 건도 상태 값으로 구분해서 보여주는 걸 전제한 것이라고 판단했습니다. 커머스/교육 플랫폼에서 마이페이지의 주문·수강 내역에 취소 건을 "취소됨" 상태로 함께 보여주는 것과 같은 관례입니다.
-
-### 크리에이터/클래스메이트 구분 — 간소화된 인증
-
-요구사항에 "인증/인가는 간략히 처리해도 무방(userId를 헤더나 파라미터로 전달하는 방식도 허용)"이라고 명시되어 있어, 별도 로그인/토큰 발급 체계 없이 User에 `role`(크리에이터/클래스메이트) 필드를 두고 userId를 헤더 또는 파라미터로 전달받는 방식으로 사용자를 식별합니다. 
-동작 확인을 위해 초기 시드 데이터로 크리에이터 2명, 클래스메이트 3명을 DB에 미리 넣어둡니다.
+- 간소화된 인증: 별도 로그인/토큰 없이 userId를 파라미터/바디로 전달. User.role(CREATOR/CLASSMATE)로 구분. data.sql 로 강의 4개/수강신청 5개/크리에이터 2명/클래스메이트 15명 준비.
 
 ## 설계 결정과 이유
 
-### PENDING 방치 대응 — 자동 만료 배치
+**수강 신청 PENDING 상태 자동 만료 배치**
 
-정원에 PENDING을 포함시키는 해석(위 항목)을 따르면, 결제도 취소도 하지 않고 PENDING 상태로 자리를 방치하는 경우 그 자리가 계속 묶여서 실제로 결제할 의사가 있는 다른 신청자가 자리를 못 잡을 수 있다는 리스크가 생깁니다. 
-이를 보완하기 위해 PENDING에 유효기한을 두고, 배치 잡을 주기적으로 돌려 기한이 지난 PENDING을 자동으로 CANCELLED 처리해 자리를 반납시키는 방식을 검토했습니다.
+- Why: PENDING을 정원에 포함하면, 방치된 PENDING이 자리를 계속 점유해 실제 결제 의사가 있는 신청자를 막을 위험이 있다고 판단.
+- What: PENDING에 유효기한을 두고 배치로 기한 초과 건을 자동 CANCELLED 처리.
+- 상태: 필요성만 확정, 미구현.
 
-### CLOSED는 두 가지 경우에만 발생 — 강사 수동 마감 또는 강의 시작일 도래
+**강의 CLOSED 상태 전환 조건**
 
-처음에는 "정원이 차면 자동으로 CLOSED, 취소로 자리가 나면 정원 때문에 자동 CLOSED된 경우만 자동으로 재오픈"하는 방식으로 설계했습니다. 이를 위해 상태 전이 메서드를 `closeByCapacity()`(정원 도달로 자동 마감)와 `closeManually()`(강사가 직접 마감)로 나누고, `reopen()`은 정원 때문에 닫힌 경우에만 허용했습니다.
+- CLOSED는 ① 강사 수동 마감 ② 강의 시작일 도래(배치) 두 경우로만 한정.
+- 상태: ① 강사 수동 마감은 구현 완료(`PUT /api/classes/{id}/status`, 본인 강의만 가능). ② 배치 (강의 시작일 도래 -> 마감) 미구현.
 
-하지만 이 설계에는 문제가 있었습니다.
+**동시성 제어**
 
-- 강사가 스스로 `closeManually()`로 닫은 강의는 강사가 다시 열고 싶어도 `reopen()`이 막혀 있어 재오픈이 아예 불가능했습니다. "자동 재오픈을 막아야 하는 경우"와 "강사가 명시적으로 재오픈을 요청하는 경우"를 구분하지 않고 하나의 규칙으로 처리한 게 원인이었습니다.
-- 정원이 차서 강의가 자동으로 CLOSED되면, 그 시점부터는 신청 자체가 막혀 대기열(WAITLISTED)에 넣을 신청조차 받을 수 없게 됩니다. "정원 도달 시 자동 CLOSED"와 "대기열" 두 결정이 동시에 성립할 수 없는 모순이었습니다.
+| 시나리오 | 채택 방식 | 이유 |
+|---|---|---|
+| 정원 초과 신청 거부 | 원자적 UPDATE | 락 점유 구간 최소화로 처리량 확보. 비관적 락은 애플리케이션 로직까지 락 안에 포함돼 지연 증가, 낙관적 락은 인기 강의 충돌 시 재시도 비용 누적 |
+| 이중 취소 방지 | 비관적 락(`findByIdAndUserIdForUpdate`) | 락 대상이 신청 건 1개(본인만 경합)라 성능 영향 미미. `currentCount`는 공유 자원이라 락 없이는 수강 인원 차감이 중복 반영될 위험 |
+| 수강 취소 -> 대기열에서 승격 | 비관적 락(Course + 대기 1순위 row) | Course 정원 반영과 대기자 승격을 한 트랜잭션에서 순서대로 정확히 처리해야 하는 다단계 로직 — 락으로 순서를 보장해 정합성 확보(트레이드오프: 동시 처리량 저하) |
 
-그래서 **정원 도달로는 CLOSED가 자동 전환되지 않는 것**으로 정리했습니다. 정원이 차도 강의 상태는 계속 OPEN을 유지하고, 정원을 초과한 신청은 대기열(WAITLISTED)로 받습니다. `tryReserveSeat()`의 `WHERE currentCount < capacity` 조건이 이미 "정원 찬 뒤엔 새 확정 좌석을 안 준다"는 걸 자동으로 보장하기 때문에, 신청을 막기 위해 굳이 CLOSED로 전환할 필요가 없습니다.
+세 시나리오가 갈리는 기준은 **"조건부 갱신 하나로 끝나는 로직이냐"**입니다.
 
-대신 **CLOSED가 되는 경우를 딱 두 가지로 정했습니다.**
+- '정원 초과 신청 거부':  `WHERE currentCount < capacity`라는 조건 하나로 확인과 반영이 동시에 끝나는 단일 컬럼 갱신이라, 그 판단 자체를 DB에 맡기는 원자적 UPDATE로 표현할 수 있습니다. 인기 강의는 동시 요청이 대량으로 몰릴 수 있어 동시 처리 성능 확보가 중요하다고 판단해, 비관적 락 대신 원자적 DB 업데이트 방식을 사용했습니다.
+- '이중 취소 방지': 로직 자체는 단순하지만(상태 확인 후 전이), 경합 대상이 사용자 본인의 신청 건 1개뿐이라 락을 걸어도 다른 사용자에게 영향이 없다고 생각했고, 수강 인원 차감 시에 취소가 중복으로 반영될 수 있어 비관적 락 방식을 사용했습니다.
+- '수강 취소 -> 대기열에서 승격': "Course의 정원을 갱신할지"와 "어느 대기열을 승격할지"를 함께 판단해야 하는, 서로 다른 두 엔티티에 걸친 로직입니다. 이런 로직은 조건절 하나로 표현되는 단일 UPDATE 문에 담을 수 없어서, 원자적 UPDATE 대신 비관적 락으로 락 구간 안에서 조회·판단·갱신을 순서대로 안전하게 처리하도록 했습니다.
 
-1. **강사가 직접 닫을 때(수동)** — 정원과 무관하게 강사가 마감 의사를 밝힌 경우
-2. **강의 시작일(`startDate`)이 도래했을 때(배치로 자동)** — `OPEN: 모집 중(신청 가능)`이라는 상태 정의상, 강의가 이미 시작됐는데 계속 OPEN(모집 중)으로 남아 있으면 상태 라벨이 실제와 맞지 않습니다. 이미 계획한 "PENDING 자동 만료 배치"와 같은 방식으로, 배치 잡이 `OPEN`이면서 `startDate`가 지난 강의를 찾아 `close()`를 호출합니다.
+즉 원자적 UPDATE는 "단일 컬럼에 대한 단일 조건부 갱신"으로 표현 가능한 경우에만 쓸 수 있고, 여러 엔티티에 걸친 판단이 필요해지는 순간부터는 비관적 락으로 전환한다는 게 이 프로젝트가 따른 기준입니다.
 
-이 두 경우는 정원 초과와 다릅니다 — 강의가 이미 시작됐거나 강사가 마감 의사를 밝혔다면 "기다렸다가 들어갈" 여지 자체가 없으므로, 대기열까지 포함해 신청을 완전히 막는 게 맞습니다. 이에 따라 `closeByCapacity()`/`reopen()`/CLOSED 사유 구분은 모두 제거하고, `Course`는 `open()`(DRAFT→OPEN)과 `close()`(OPEN→CLOSED, 강사 수동 호출과 배치의 자동 호출이 공유) 두 메서드만 갖도록 단순화했습니다.
+**강의 CLOSED 이후 발생한 수강 취소에 대해서는 대기열에서 승격시키지 않음**
 
-### 정원 확보 동시성 제어 — 비관적 락 대신 원자적 UPDATE
+- Why: 강의 CLOSED 이후 취소가 발생하면 대기자가 PENDING으로 승격되더라도 영원히 결제를 확정할 수 없는 상태로 남고, 그 좌석은 승격된 사람도 다른 누구도 쓸 수 없이 그대로 낭비되기 때문에 강의 CLOSED 이후에 발생한 수강 취소에 대해서는 대기열에서 승격시키지 않아야 한다고 판단
+- What: `releaseSeatAndPromoteWaitlist()`에서 대기 1순위를 조회하기 전에 `course.isOpen()`을 먼저 확인하고, CLOSED(또는 DRAFT)면 대기자가 있어도 승격시키지 않고 `decreaseCurrentCount()`만 호출해 수강 정원만 차감하도록 구현.
 
-동시에 여러 명이 마지막 자리를 신청하는 상황에서 정원을 초과하지 않도록, 두 방식을 검토했습니다.
+**결제 확정 처리**
 
-- **비관적 락(`PESSIMISTIC_WRITE`)**: `SELECT ... FOR UPDATE`로 `Course` row를 먼저 잠근 뒤, 애플리케이션에서 정원을 확인하고 `currentCount`를 증가시킵니다.
-- **원자적 UPDATE**: `UPDATE course SET current_count = current_count + 1 WHERE id = :id AND current_count < capacity`처럼 조건 확인과 증가를 SQL 한 문장으로 묶습니다. affected row가 0이면 정원 초과로 판단합니다.
+스펙에 '외부 결제 시스템 연동 불필요 - 단순 상태 변경으로 대체'가 명시
+확정 처리는 강의 상태가 OPEN일 때만 허용(신청 이후 강사가 마감했을 수 있음) - CLOSED 된 강의에 결제르 못하도록
 
-**원자적 UPDATE를 선택**했습니다. 두 방식 모두 결국 같은 row에 락을 걸어 순차 처리된다는 점은 같지만, **락을 얼마나 오래 붙들고 있는지**가 다릅니다.
+**API 설계**
 
-- 비관적 락은 `SELECT ... FOR UPDATE`로 트랜잭션 초반에 락을 잡고, 그 뒤 애플리케이션 코드(정원 체크 분기)와 `Enrollment` 저장까지 끝나야 커밋되면서 락이 풀립니다. 즉 "락 획득 ~ 커밋" 구간에 DB 왕복과 비즈니스 로직 실행 시간이 그대로 끼어 있습니다.
-- 원자적 UPDATE는 "정원 체크 + 증가"가 DB 안에서 한 문장으로 끝나, 애플리케이션이 값을 읽어와 판단하고 다시 쓰는 왕복이 없습니다. 락이 걸리는 구간이 그 UPDATE 한 문장(+ 뒤이은 `Enrollment` 저장부터 커밋까지)으로 최소화됩니다.
+- 내 신청 목록 URI: `/api/enrollments/me` 대신 `GET /api/enrollments?userId=` 채택 — 인증 메커니즘이 없어 userId를 그냥 파라미터로 받으므로, "신원 보장"이라는 `/me`의 기대와 실제 동작이 어긋나 `/me`를 빼고 강의 목록 조회(`?status=`)와 같은 패턴으로 통일.
+- 페이지네이션: 기본 size=10, 기본 정렬 id DESC. <br>offset 기반, 스크롤 x — 사용자 친숙성(인프런 참고) + cursor 기반으로 구현 x
+- 내 신청 목록 status 필터: 기본은 전체 반환(이력 성격 유지), 선택적 status 파라미터로 특정 상태만 조회 가능하도록 확장. 강의 목록 조회(Course)의 기존 status 필터 패턴과 동일하게 구현.
 
-인기 강의처럼 같은 row에 요청이 몰리는 상황일수록, 대기 중인 스레드들이 얼마나 빨리 자기 차례를 받는지는 앞사람이 락을 쥔 채로 애플리케이션 로직까지 실행하느냐에 좌우되므로, 락 점유 구간이 짧은 원자적 UPDATE 쪽이 처리량 면에서 유리하다고 판단했습니다. 낙관적 락(`@Version`)은 처음부터 배제했는데, 인기 강의는 충돌이 빈번해 재시도 비용이 누적되기 쉬운 시나리오라 이 과제의 "동시에 마지막 자리를 신청" 상황과 맞지 않다고 봤습니다.
-
-### 동일 유저의 중복 신청 방지 — 새 락 없이 원자적 UPDATE의 락을 재사용
-
-한 유저가 같은 강의에 여러 번 신청하는 걸 막아야 했습니다(요구사항에 명시되어 있진 않지만, 상식적으로 막아야 하는 케이스). 다만 취소(CANCELLED) 후 재신청은 허용해야 하므로, "CANCELLED가 아닌 신청이 이미 있는지"를 검사해서 있으면 `DuplicateEnrollmentException`을 던지는 방식으로 구현했습니다.
-
-이 검사도 동시에 같은 유저가 같은 강의에 두 번 요청을 보내는 상황(예: 더블클릭)에서 레이스가 생길 수 있습니다 — "중복 여부 확인" 자체는 일반 SELECT라 별도 락이 없으면 두 요청이 동시에 "중복 아님"을 보고 둘 다 통과할 수 있습니다. 이걸 막기 위해 비관적 락을 새로 도입할지 고민했지만, **`tryReserveSeat()`(정원 확보용 원자적 UPDATE)가 이미 해당 `Course` row에 걸어 두는 락을 그대로 재사용**하는 쪽을 택했습니다.
-
-- `tryReserveSeat()`는 성공(정원 확보)/실패(정원 초과) 여부와 무관하게 항상 먼저 실행합니다. 이 course row의 자리를 실제로 확보하는(성공하는) 트랜잭션은 커밋할 때까지 락을 들고 있으므로, 동시에 들어온 다른 요청은 자기 차례의 `tryReserveSeat`를 마치기 위해서라도 그 커밋을 기다릴 수밖에 없습니다.
-- 그래서 **중복 신청 검사를 `tryReserveSeat()` 호출 "다음", `affected == 0`(정원 초과) 판정보다 "먼저"** 두면 한 번의 검사로 두 가지가 동시에 해결됩니다.
-  - 순차적인 일반 케이스: 정원이 꽉 찬 상태에서 이미 신청한 유저가 재신청해도, 중복 검사를 정원 판정보다 먼저 하기 때문에 `CapacityExceededException`이 아니라 정확한 사유인 `DuplicateEnrollmentException`이 나갑니다.
-  - 동시 더블클릭: 뒤 트랜잭션은 `tryReserveSeat` 호출 자체가 앞 트랜잭션의 커밋을 기다린 뒤에야 끝나므로, 그다음 중복 검사는 앞 트랜잭션이 저장한 `Enrollment`를 정확히 보고 걸러냅니다.
-- 중복으로 걸려 예외를 던지면, 그 직전 `tryReserveSeat()`가 늘려놓은 `currentCount`도 트랜잭션 롤백으로 같이 취소됩니다(정원 초과 예외와 동일한 메커니즘).
-- 처음에는 "락 잡기 전 사전 체크 + 락 잡은 후 재확인" 이렇게 두 번 검사하는 방식으로 갔었는데, `tryReserveSeat`를 항상 먼저 실행해서 판정 순서만 바꾸면 두 문제(정확한 예외 사유, 동시성 안전)를 검사 한 번으로 모두 해결할 수 있다는 걸 뒤늦게 발견하고 하나로 정리했습니다.
-
-새 락 메커니즘을 추가하는 대신 이미 정원 제어를 위해 걸려 있는 락을 재사용했다는 점에서, 코드 복잡도를 늘리지 않고 두 가지 동시성 문제(정원 초과·중복 신청)를 하나의 장치로 해결한 셈입니다. `EnrollmentConcurrencyTest`에 이 순서가 실제로 안전한지 검증하는 동시성 테스트를 추가했습니다(같은 유저가 30번 동시 신청 → 1건만 성공).
-
-### 결제 확정 — 단순 동기 호출 (이벤트/비동기 구조에서 되돌림)
-
-`POST /api/enrollments/{id}/confirm`(결제 확정, PENDING→CONFIRMED)을 구현하면서 한 차례 방향을 바꿨습니다. 처음엔 "결제 확정이 원인, 수강 확정이 결과"라는 인과관계를 코드 구조로 드러내려고, `PaymentService.confirmPayment()`가 `PaymentConfirmedEvent`를 발행하고 `@Async` + `@TransactionalEventListener(AFTER_COMMIT)` 리스너가 트랜잭션 커밋 이후 별도 스레드에서 `Enrollment.confirm()`을 호출하는 이벤트 기반(비동기) 구조로 구현했습니다. 실무에서 이 구독자 자리가 Kafka 같은 메시지 큐의 컨슈머가 될 거라고 가정하고, 그 비동기 경계를 인메모리 Spring 이벤트로 흉내 낸 것이었습니다.
-
-이후 과제 스펙 원문을 다시 확인해 보니 **"결제 확정 처리(외부 결제 시스템 연동은 불필요 — 단순 상태 변경으로 대체)"** 라고 명시되어 있었습니다. 실제 PG 연동이 없는 이상 "다른 시스템의 응답을 기다린다"거나 "실패를 별도로 보정한다" 같은, 비동기가 필요해지는 지점 자체가 없습니다. `@Async`·이벤트 발행/구독·전용 스레드풀(`AsyncConfig`)은 스펙이 명시적으로 "불필요"라고 한 것을 만들어낸 과한 구현이었다고 판단해, **이벤트/비동기 구조를 걷어내고 `PaymentService.confirmPayment()`가 검증 후 같은 트랜잭션 안에서 `Enrollment.confirm()`을 직접 호출하는 동기 구조로 되돌렸습니다.**
-
-- **`PaymentService.confirmPayment(enrollmentId, userId)`** — 결제 확정 요청의 진입점. 신청 건 존재 여부·본인 확인 후 `Enrollment.confirm()`을 직접 호출합니다(PENDING이 아니면 `Enrollment.confirm()` 자체가 `InvalidStateTransitionException`을 던집니다). 나중에 실제 PG를 붙이게 되면 이 메서드가 웹훅 핸들러가 되고, 그 안에서 PG 응답을 검증하는 로직만 추가하면 됩니다.
-- **패키지 위치**: 처음엔 "실제 로직의 주인이 결제니까 payment 패키지로 분리"하는 방향으로 갔었는데, URI(`/api/enrollments/{id}/confirm`)는 여전히 Enrollment 리소스를 가리키고, 결제 금액·수단·PG 거래ID 같은 별도 상태를 갖는 `Payment` 엔티티 자체가 아직 없어서 "독립된 feature"로 분리하기엔 이르다고 판단해 `enrollment` 패키지 안(`enrollment.service.PaymentService`)에 둡니다. 컨트롤러도 처음엔 `PaymentController`로 따로 뒀다가, 같은 패키지 안에서 굳이 클래스를 나눌 이유가 없어 `EnrollmentController`에 `paymentConfirm()` 메서드로 합쳤습니다(엔드포인트 이름은 도메인 행위를 그대로 드러내도록 `confirm`이 아니라 `paymentConfirm`으로 지음). 나중에 실제 PG 연동으로 `Payment` 엔티티가 생기면 그때 `payment` 패키지와 별도 컨트롤러로 추출하면 됩니다.
-- **되돌리며 같이 정리한 것**: `PaymentConfirmedEvent`, `EnrollmentPaymentConfirmedListener`, 전용 스레드풀(`common/config/AsyncConfig.java`)을 삭제했습니다. `PaymentServiceTest`도 비동기 반영을 기다리려고 쓰던 `Awaitility`(`build.gradle` 의존성 포함)를 걷어내고 다른 서비스 테스트와 동일하게 `@Transactional` 롤백 방식으로 재작성했습니다. 동기 호출이 되면서 `EnrollmentControllerTest`에서 비동기 제약 때문에 비워뒀던 "이미 확정된 건 재확정 → 400" 시나리오도 같은 트랜잭션 안에서 바로 검증할 수 있어 테스트를 추가했습니다.
-
-별도의 `Payment` 엔티티/테이블은 아직 없습니다(저장할 결제 데이터 자체가 없음). 나중에 결제 수단·PG 거래ID·금액을 저장해야 하면 그때 `payment` 패키지를 새로 만들어 `Payment` 엔티티와 `PaymentRepository`를 두고 `PaymentService`가 그걸 채우도록 확장하면 됩니다 — `EnrollmentService`는 건드릴 필요가 없습니다.
-
-### 수강 취소 — 강의 상태와 무관하게 항상 허용, `releaseSeat()`로 정원 반환
-
-`POST /api/enrollments/{id}/cancel`(PENDING/CONFIRMED→CANCELLED)은 결제 확정과 비슷한 흐름을 따르되, 본인 확인 방식은 다릅니다 — `EnrollmentService.cancel(enrollmentId, userId)`가 `EnrollmentRepository.findByIdAndUserIdForUpdate(id, userId)`로 신청 건을 조회(id와 userId를 함께 조건에 걸어 본인 확인까지 한 쿼리로 끝냄, 없으면 `EntityNotFoundException`) → `Enrollment.cancel()`(도메인 메서드가 PENDING/CONFIRMED가 아니면 `InvalidStateTransitionException`) 순으로 처리합니다. `findByIdAndUserIdForUpdate`가 비관적 락을 쓰는 이유는 아래 "동시 이중 취소 방지" 절 참고. 결제 확정 로직이 `PaymentService`로 분리된 것과 달리, 취소는 결제와 무관한 순수 Enrollment 상태 전이라 `EnrollmentService`(신청 생성과 같은 클래스)에 둡니다.
-
-- **강의 상태(`Course.status`)와 무관하게 항상 취소 허용**: 강의가 CLOSED되어 신규 신청이 막힌 뒤라도 이미 신청한 사람은 취소할 수 있어야 한다고 판단해, `cancel()`에는 강의 상태 체크를 넣지 않았습니다. 신청(`create()`)이 `OPEN` 상태만 허용하는 것과는 의도적으로 비대칭입니다.
-- **`CourseRepository.releaseSeat()`**: `tryReserveSeat()`와 대칭되는 원자적 UPDATE(`currentCount - 1`, `WHERE currentCount > 0`)로 정원을 반환합니다. 같은 벌크 UPDATE라 아래 "벌크 UPDATE와 영속성 컨텍스트" 절과 동일한 이유로 `flushAutomatically`/`clearAutomatically`를 그대로 적용했습니다. 원자적 UPDATE를 쓴 이유도 `tryReserveSeat()`와 같습니다 — 같은 강의를 여러 사람이 비슷한 시점에 취소하면 여러 트랜잭션이 동시에 같은 `Course` row의 `currentCount`를 감소시킬 수 있는데, 엔티티를 읽어와 자바에서 감소시킨 뒤 저장하는 방식(read-modify-write)은 락 없이는 두 트랜잭션이 같은 값을 읽고 감소분 하나를 유실(lost update)할 수 있습니다. `currentCount`를 증가·감소 모두 애플리케이션 레이어의 read-modify-write 없이 원자적 UPDATE로만 건드리는 규칙을 유지합니다.
-- 대기열(WAITLISTED)이 아직 없는 현재 구현에서는 취소로 자리가 나도 자동으로 승격시킬 대상이 없어, `releaseSeat()` 호출 자체가 취소 처리의 끝입니다.
-
-### 동시 이중 취소 방지 — 비관적 락
-
-`EnrollmentConcurrencyTest`에 "같은 신청 건을 동시에 여러 번 취소"하는 테스트(더블클릭 시나리오)를 추가했다가 실제로 실패하는 걸 발견했습니다. `Enrollment.cancel()`은 `status != PENDING && status != CONFIRMED`면 예외를 던지지만, 이 체크는 그 인스턴스가 들고 있는 스냅샷 기준이라 아래처럼 동시에 두 트랜잭션이 각자 조회하면 뚫립니다.
-
-```
-스레드 A: SELECT enrollment (status=PENDING) ─┐  둘 다 아직 서로의 커밋을
-스레드 B: SELECT enrollment (status=PENDING) ─┘  못 본 상태(READ_COMMITTED)
-스레드 A: enrollment.cancel() → 체크 통과 → status=CANCELLED (메모리상)
-스레드 B: enrollment.cancel() → 체크 통과 → status=CANCELLED (메모리상, A의 변경을 모름)
-스레드 A, B 둘 다 commit 성공
-```
-
-`EnrollmentRepository.findByIdAndUserIdForUpdate(id, userId)`에 `@Lock(PESSIMISTIC_WRITE)`를 걸어 해결했습니다. 이 락을 도입할지 고민한 이유와 그럼에도 도입한 이유는 다음과 같습니다.
-
-- **락이 막는 문제는 "따닥 이슈" 정도로 작아 보입니다**: 이 락이 잠그는 건 `id`+`userId`로 특정된 신청 건 딱 1개뿐이라, 같은 row를 동시에 두드릴 수 있는 사람은 사실상 "그 신청을 한 본인"뿐입니다. 실수로 취소 버튼을 두 번 누르는 정도가 최대치라 정원 확보(`tryReserveSeat`)처럼 여러 사용자가 같은 강의 row에 몰리는 상황과는 성격이 다릅니다.
-- **동시 처리 성능에 미치는 영향도 거의 없습니다**: 락 대상이 사용자 1명의 신청 건 1개로 한정되므로, 락을 오래 들고 있어도 다른 사용자의 신청·취소·결제 확정에는 전혀 영향을 주지 않습니다. `tryReserveSeat`에서 비관적 락을 배제했던 이유(인기 강의에 수백 명이 몰려 락 대기가 누적된다)가 여기엔 애초에 적용되지 않습니다.
-- **그럼에도 도입한 이유는 `currentCount`가 여러 사용자가 공유하는 값이기 때문입니다**: `Enrollment` row 자체의 경합은 사소하지만, 이 경합이 `releaseSeat()` 호출 횟수로 그대로 번집니다. 락 없이 두 요청이 동시에 통과하면 `enrollment.cancel()`도 두 번, `courseRepository.releaseSeat()`도 두 번 호출됩니다. `releaseSeat()`는 원자적 UPDATE라 그 자체는 안전하지만, "이 취소 건에 대해 한 번만 호출돼야 한다"를 보장하는 장치가 없으면 실제로 취소된 사람은 1명인데 `currentCount`(공용 자원)는 2 줄어들어 존재하지 않는 빈자리가 생깁니다. `Course` 쪽만 아무리 원자적으로 만들어도 "이 특정 취소가 이미 처리됐는지"는 `Course`가 알 방법이 없어서, 결국 `Enrollment` 쪽에도 동시성 제어가 필요합니다.
-- **낙관적 락(`@Version`)도 검토했습니다**: 경합 빈도만 보면 낮아서 낙관적 락도 기술적으로 나쁘지 않은 선택입니다. 다만 (1) `Enrollment`에 동시성 제어만을 위한 `@Version` 필드를 새로 추가해야 하고, (2) 락이 깨졌을 때 나오는 `ObjectOptimisticLockingFailureException`(프레임워크 예외)을 잡아 `InvalidStateTransitionException`으로 번역하는 코드가 필요하며, (3) 무엇보다 낙관적 락에서 진 쪽은 원래 "최신 상태를 다시 읽어 재시도"하는 게 정석인데, 취소는 재시도할 이유가 없는 동작(이미 취소됐으면 그대로 실패 응답하면 끝)이라 낙관적 락의 재시도 모델과 잘 안 맞습니다. 비관적 락은 대기 후 최신 상태를 한 번에 정확히 판정해서 `enrollment.cancel()`이 그대로 올바른 예외를 던지므로, 위 세 가지 추가 비용 없이 해결됩니다.
-
-### 벌크 UPDATE와 영속성 컨텍스트 — `flushAutomatically`/`clearAutomatically`
-
-`tryReserveSeat()`는 JPQL 벌크 UPDATE라서 실행돼도 영속성 컨텍스트(1차 캐시)에 자동 반영되지 않습니다. 구현 중 실제로 두 가지 문제를 테스트로 발견하고 고쳤습니다.
-
-1. **벌크 UPDATE 이후 캐시가 낡은 값을 돌려주는 문제**: 같은 트랜잭션에서 `tryReserveSeat()` 실행 후 `courseRepository.findById()`로 다시 조회하면, DB에는 반영됐지만 1차 캐시에 남아 있는 이전 엔티티(예: `currentCount=0`)를 그대로 돌려줬습니다. → `@Modifying(clearAutomatically = true)`로 벌크 UPDATE 후 컨텍스트를 비우도록 고쳤습니다.
-2. **`clearAutomatically`만 켰을 때 대기 중인 변경이 유실되는 문제**: `clearAutomatically = true`는 컨텍스트를 비우기만 할 뿐 먼저 flush하지 않습니다. 그래서 벌크 UPDATE 직전에 다른 엔티티(예: 취소 처리로 상태가 바뀐 `Enrollment`)에 아직 DB에 반영되지 않은 변경이 있으면, 그 변경이 flush 없이 통째로 버려집니다(재신청 테스트에서 취소 처리가 유실되는 것으로 실제로 재현됐습니다). → `flushAutomatically = true`를 같이 켜서 벌크 UPDATE 전에 대기 중인 변경을 먼저 DB에 반영하도록 고쳤습니다.
-
-### 내 신청 목록 조회 — URI에서는 `/me`를 빼고, 메서드명엔 `my`를 남긴 이유
-
-`GET /api/enrollments/{id}/...`류와 짝을 맞춰 처음엔 `GET /api/enrollments/me?userId=`로 구현했습니다. 그런데 `/me`라는 이름은 보통 서버가 인증 토큰·세션에서 이미 호출자의 신원을 알고 있어서, 클라이언트가 자기 id를 따로 넘기지 않아도 되는 경우에 쓰는 관례입니다(예: GitHub API의 `/user`). 이 프로젝트는 그런 인증 메커니즘이 없어서 `userId`를 그냥 파라미터로 받는데, 그러면 서버는 그 값이 실제 호출자 본인인지 검증할 방법이 없습니다. 즉 `/me?userId=3`이든 `/enrollments?userId=3`이든 동작은 완전히 동일해서, "me"라는 이름이 실제로는 아무것도 보장해 주지 않는 상태였습니다 — 이름이 주는 기대(신원 보장)와 실제 동작이 어긋나는 셈입니다.
-
-그래서 URI에서는 `/me`를 빼고 `GET /api/enrollments?userId=`로, `CourseController.readList`의 `?status=` 필터 패턴과 통일했습니다. 반면 서비스/컨트롤러 메서드명(`readMyList`)에는 `my`를 그대로 남겼습니다 — 이 둘은 성격이 다른 문제라고 판단했기 때문입니다.
-
-- **URI는 클라이언트와 맺는 공개 계약**이라, `/me`라는 이름을 쓰면 "서버가 신원을 보장한다"는 기대를 클라이언트에게 심어줍니다. 이 프로젝트는 그 보장이 없으니 이름을 그렇게 쓰면 안 됩니다.
-- **메서드명은 내부 구현 의도를 드러내는 도메인 언어**일 뿐이라 그런 공개 계약이 없습니다. 이 API가 실제로 하려는 일은 여전히 "호출자 자신의 신청 목록을 조회한다"는 것이고(`docs/plan.md`·`docs/todo.md`에서도 계속 "내 신청 목록"으로 부름), 그 의도 자체는 `/me` 문제와 별개로 맞는 표현입니다. `readList(status)`처럼 `Course`와 이름을 맞추는 것보다, `Enrollment` 목록 조회가 본질적으로 "한 사용자에게 종속된 개인 데이터 조회"라는 의미를 드러내는 `readMyList`가 더 정확하다고 판단했습니다.
-
-**정렬 순서**: 최근에 신청한 건이 먼저 보이는 게 자연스럽다고 판단해, `EnrollmentRepository.findByUserIdOrderByIdDesc()`로 `id` 내림차순 정렬을 적용했습니다. `appliedAt`(타임스탬프) 대신 `id`를 기준으로 삼은 이유는 대기열 순번(§7.9)을 설계할 때와 동일합니다 — 동시에 신청이 몰리면 `appliedAt` 값이 같아지거나 순서가 역전될 수 있는 반면, `id`는 `GenerationType.IDENTITY`라 INSERT 순서를 그대로 신뢰할 수 있습니다.
 
 ## 테스트 실행 방법
+
+### 자동화된 테스트
+
+```bash
+# 전체 테스트
+./gradlew test
+
+# 단일 클래스
+./gradlew test --tests "com.study.futureschole.패키지.클래스명"
+
+# 단일 메서드
+./gradlew test --tests "com.study.futureschole.패키지.클래스명.메서드명"
+```
+
+**테스트 구성**
+
+- 도메인(엔티티 상태 전이): 순수 단위 테스트(CourseTest, EnrollmentTest, UserTest)
+- 서비스/컨트롤러: @SpringBootTest + 실제 H2 (mock 없이 리포지토리·DB 동작까지 검증)
+- 동시성: EnrollmentConcurrencyTest — 다중 스레드로 신청/취소 동시 실행, 정원 초과·중복 신청·이중 취소 방지 검증
+
+**데이터 준비**
+
+- 테스트 실행 시 data.sql 데이터 미로드(spring.sql.init.mode: never)
+- 각 테스트는 given 단계에서 필요한 데이터를 직접 준비
+
+### 서버 구동 후 Swagger로 직접 테스트
+
+`./gradlew bootRun`으로 서버를 띄운 뒤 Swagger UI(`http://localhost:8080/api-docs`)에 접속하면 API를 직접 호출해볼 수 있습니다. 위 "초기 시드 데이터"에서 미리 채워둔 강의 4개(정원 꽉 참/여유 있음/DRAFT/CLOSED 시나리오)와 사용자 데이터를 그대로 활용하면, 별도 데이터 세팅 없이도 정원 초과 시 대기열 등록이나 상태별 신청 거부 같은 시나리오를 바로 확인할 수 있습니다.
+
 ## 미구현 / 제약사항
 
-- http 응답값 부분: 성공은 `200`(조회/상태 변경)·`201`(생성) 정도로만 구분하고, 실패는 `404`(Not Found)·`409`(Conflict)·`403`(Forbidden)처럼 케이스별로 정교하게 나누지 않고 **`400`(요청 오류)과 `500`(서버 오류) 두 갈래로만 구분**하기로 했습니다. 이 과제의 채점 포인트는 동시성 제어·상태 전이 검증의 정확성이지 HTTP 상태 코드를 교과서적으로 얼마나 세밀하게 나누느냐가 아니라고 판단했고, 실패 원인은 상태 코드가 아니라 공통 응답(`ApiResponse`)의 `code`(`ErrorCode` enum)·`message`로 충분히 구분되기 때문입니다. 그래서 `EntityNotFoundException`(엔티티 없음)·`InvalidStateTransitionException`(잘못된 상태 전이)도 `404`/`409`가 아닌 `400`으로 응답하고, 예상하지 못한 서버 예외만 `500`으로 분리했습니다(`GlobalExceptionHandler`) — 여기서 더 빡세게(케이스별로) 잡고 가지는 않기로 함
-- 예외 클래스 설계: `EntityNotFoundException`, `InvalidStateTransitionException`, `InvalidCoursePeriodException` 등을 상속 등으로 공통 부모를 뽑아 묶지 않고, 케이스마다 별도 클래스로 만들어 씁니다. 공통화하면 클래스 수는 줄겠지만 이 과제에서 우선순위가 높은 지점이 아니라고 판단해 깊게 고민하지 않고 케이스별로 늘리는 쪽을 택했습니다.
-- PENDING 자동 만료 배치: 기한이 지난 PENDING 신청을 자동으로 취소 처리하는 배치 잡입니다. 
-필요성은 확인했으나 구체 구현 방식·기한 값은 아직 미확정입니다
-- 강의 시작일 도래 시 자동 CLOSED 배치: `OPEN`이면서 `startDate`가 지난 강의를 찾아 `close()`를 호출하는 배치 잡입니다. 필요성과 방식은 확정했으나 아직 구현 전입니다
-- `Enrollment` 테이블 인덱스: `id`(PK) 외에 별도 인덱스가 없어 `courseId`/`userId`가 낀 조회는 전부 풀스캔입니다. `findByUserIdOrderByIdDesc`(내 신청 목록) 하나만 보면 `(userId, id)` 인덱스가 도움이 되지만, 이 테이블에서 실제로 가장 자주(신청마다, 그것도 동시성 경합 구간 안에서) 도는 건 `existsByCourseIdAndUserIdAndStatusNot`(중복 신청 체크, `courseId`+`userId` 조건)입니다. 지금 막 추가한 조회 API 하나만 보고 인덱스를 넣으면 정작 더 뜨거운 경로는 그대로 두고 모든 INSERT/UPDATE(`tryReserveSeat`/`releaseSeat`가 도는 경로 포함)에 쓰기 비용만 붙이는 셈이라 넣지 않았습니다. H2 인메모리·소규모 데이터셋인 이 과제 규모에서는 실질적 성능 문제도 없습니다. 인덱스를 넣는다면 이 테이블에 걸리는 쿼리 패턴 전체(`courseId`+`userId`, `id`+`userId`, `userId`+정렬)를 한 번에 검토해서 설계해야 할 대상으로 보고 지금은 범위 밖으로 남겨둡니다
+**의도적으로 단순화한 설계**
+
+- HTTP 응답 코드: 성공은 200/201, 실패는 400/500 두 갈래로만 구분(404/409/403 등 세분화 안 함). 실패 원인은 ApiResponse의 code(ErrorCode)/message로 구분.
+- 예외 클래스: 범용성 고려없이 케이스별 개별 클래스로 관리.
+- 아키텍쳐: 3-layer 아키텍쳐로 간단화
+- 수강 상태 PENDING 자동 만료 배치: 미결제 수강 신청자가 오랫동안 자리를 점유하지 않도록 하기 위한 목적
+- 강의 시작일 도래 시 자동 CLOSED 배치: 강의가 시작되면 
+- 테이블 인덱스: 특별히 지정하지 않음. (외래키, 조건절/정렬에 주로 사용되는 컬럼등)
+- 대기 순번(waitlistPosition) API 응답 노출
+- 수강 취소: 결제 확정 후 7일 이내에는 취소가 가능하지만, 사용자가 강의를 모두 수강한 뒤 취소하는 경우는 고려하지 않음
 
 ## AI 활용 범위
 
-이 프로젝트는 Claude Code(AI 코딩 어시스턴트)와의 대화를 통해 요구사항의 모호한 지점을 함께 짚어보고 설계 방향을 잡는 방식으로 진행했습니다.
+이 프로젝트는 요구사항 분석부터 구현까지 Claude Code(AI 코딩 어시스턴트)와 협업해서 진행했습니다.
 
-- **AI가 한 것**: 요구사항에 명시되지 않은 지점(정원 카운트 기준, PENDING 취소, CLOSED 자동 전환/재전환 등)을 찾아 쟁점과 선택지·트레이드오프를 정리해 제시했습니다. 이후 실제 구현 단계에서는 코드 초안 작성, 리팩터링, 테스트 코드 작성을 보조하는 역할로 활용할 예정입니다.
-- **직접 판단하고 검증한 것**: 표로 제시된 선택지 중 실제 채택 여부는 모두 본인이 직접 검토하고 결정했습니다(예: PENDING을 정원에 포함시키는 이유가 "오버부킹 방지"와 "PENDING 자체가 신청 의사"라는 근거를 직접 확인 후 확정, CLOSED 재전환 로직에서 "강사 의도 반영"이 빠져 있던 점을 직접 지적해 사유 구분 방식으로 보완 등). 구현된 코드는 커밋 전 직접 읽고 동작을 검증합니다.
-- AI가 제시한 초안을 그대로 채택하지 않고, 빠진 시나리오(예: 취소로 자리가 남는 경우, PENDING 방치 문제)를 직접 질문하며 설계를 보완해 나갔습니다.
+- **AI**: 명시되지 않은 쟁점의 선택지·트레이드오프 정리, 코드 초안·리팩터링·테스트 작성 보조
+- **직접 판단**: AI 제안을 그대로 채택하지 않고 매번 검토해 채택·반려·수정, 커밋 전 직접 검증
+- **협업 방식**: 빠진 시나리오를 직접 질문하며 설계를 함께 보완
