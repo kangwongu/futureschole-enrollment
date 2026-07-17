@@ -18,6 +18,8 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
 
     Page<Enrollment> findByUserId(Long userId, Pageable pageable);
 
+    Page<Enrollment> findByUserIdAndStatus(Long userId, EnrollmentStatus status, Pageable pageable);
+
     Page<Enrollment> findByCourseId(Long courseId, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

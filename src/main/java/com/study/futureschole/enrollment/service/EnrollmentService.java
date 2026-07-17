@@ -88,8 +88,11 @@ public class EnrollmentService {
         }
     }
 
-    public Page<EnrollmentResponse> readMyList(Long userId, Pageable pageable) {
-        return enrollmentRepository.findByUserId(userId, pageable).map(EnrollmentResponse::from);
+    public Page<EnrollmentResponse> readMyList(Long userId, EnrollmentStatus status, Pageable pageable) {
+        Page<Enrollment> enrollments = status != null
+                ? enrollmentRepository.findByUserIdAndStatus(userId, status, pageable)
+                : enrollmentRepository.findByUserId(userId, pageable);
+        return enrollments.map(EnrollmentResponse::from);
     }
 
     public Page<EnrollmentResponse> readByCourse(Long courseId, Long userId, Pageable pageable) {

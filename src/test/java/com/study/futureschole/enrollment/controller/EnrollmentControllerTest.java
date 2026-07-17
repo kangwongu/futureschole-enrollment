@@ -52,6 +52,13 @@ class EnrollmentControllerTest {
         return objectMapper.readTree(result.getResponse().getContentAsString()).get("data").asLong();
     }
 
+    private void cancelEnrollment(Long enrollmentId, Long userId) throws Exception {
+        EnrollmentCancelRequest request = new EnrollmentCancelRequest(userId);
+        mockMvc.perform(post("/api/enrollments/{id}/cancel", enrollmentId)
+                .contentType("application/json")
+                .content(objectMapper.writeValueAsString(request)));
+    }
+
     // ---------- courseId ----------
 
     @Test
@@ -304,5 +311,55 @@ class EnrollmentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.number").value(0))
                 .andExpect(jsonPath("$.data.content[0].id").value(myEnrollmentId));
+    }
+
+    @Test
+    void status_파라미터_없이_조회하면_전체_상태가_섞여서_200으로_반환한다() throws Exception {
+        // given
+        Long pendingId = createEnrollment(createOpenCourse(10), 1L);
+        Long cancelledId = createEnrollment(createOpenCourse(10), 1L);
+        cancelEnrollment(cancelledId, 1L);
+
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(2));
+    }
+
+    @Test
+    void status가_PENDING이면_PENDING_상태의_신청_건만_200으로_반환한다() throws Exception {
+        // given
+        Long pendingId = createEnrollment(createOpenCourse(10), 1L);
+        Long cancelledId = createEnrollment(createOpenCourse(10), 1L);
+        cancelEnrollment(cancelledId, 1L);
+
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1").param("status", "PENDING"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(pendingId))
+                .andExpect(jsonPath("$.data.content[0].status").value("PENDING"));
+    }
+
+    @Test
+    void status가_CANCELLED이면_취소된_신청_건만_200으로_반환한다() throws Exception {
+        // given
+        createEnrollment(createOpenCourse(10), 1L);
+        Long cancelledId = createEnrollment(createOpenCourse(10), 1L);
+        cancelEnrollment(cancelledId, 1L);
+
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1").param("status", "CANCELLED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].id").value(cancelledId))
+                .andExpect(jsonPath("$.data.content[0].status").value("CANCELLED"));
+    }
+
+    @Test
+    void 존재하지_않는_status_값이면_내_신청_목록_조회_요청이_400을_반환한다() throws Exception {
+        // when & then
+        mockMvc.perform(get("/api/enrollments").param("userId", "1").param("status", "INVALID_STATUS"))
+                .andExpect(status().isBadRequest());
     }
 }

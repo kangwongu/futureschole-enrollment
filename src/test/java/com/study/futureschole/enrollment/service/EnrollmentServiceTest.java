@@ -297,7 +297,7 @@ class EnrollmentServiceTest {
         enrollmentService.create(courseId, 2L);
 
         // when
-        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, PageRequest.of(0, 10));
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, null, PageRequest.of(0, 10));
 
         // then
         assertThat(result.getContent()).hasSize(1);
@@ -308,7 +308,7 @@ class EnrollmentServiceTest {
     @Test
     void 신청_내역이_없으면_빈_목록이_조회된다() {
         // when
-        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, PageRequest.of(0, 10));
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, null, PageRequest.of(0, 10));
 
         // then
         assertThat(result.getContent()).isEmpty();
@@ -324,7 +324,7 @@ class EnrollmentServiceTest {
         Long secondEnrollmentId = enrollmentService.create(secondCourseId, 1L);
 
         // when
-        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L,
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, null,
                 PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "id")));
 
         // then
@@ -344,7 +344,7 @@ class EnrollmentServiceTest {
         enrollmentService.create(thirdCourseId, 1L);
 
         // when
-        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L,
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, null,
                 PageRequest.of(1, 1, Sort.by(Sort.Direction.DESC, "id")));
 
         // then
@@ -352,6 +352,103 @@ class EnrollmentServiceTest {
         assertThat(result.getContent().get(0).id()).isEqualTo(secondEnrollmentId);
         assertThat(result.getTotalElements()).isEqualTo(3);
         assertThat(result.getTotalPages()).isEqualTo(3);
+    }
+
+    @Test
+    void status가_없으면_전체_상태의_신청_건이_섞여서_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long pendingId = enrollmentService.create(courseId, 1L);
+        Long anotherCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long cancelledId = enrollmentService.create(anotherCourseId, 1L);
+        enrollmentService.cancel(cancelledId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, null, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent())
+                .extracting(EnrollmentResponse::id)
+                .containsExactlyInAnyOrder(pendingId, cancelledId);
+    }
+
+    @Test
+    void status가_PENDING이면_PENDING_상태의_신청_건만_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long pendingId = enrollmentService.create(courseId, 1L);
+        Long anotherCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long cancelledId = enrollmentService.create(anotherCourseId, 1L);
+        enrollmentService.cancel(cancelledId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, EnrollmentStatus.PENDING, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(pendingId);
+    }
+
+    @Test
+    void status가_CANCELLED이면_취소된_신청_건만_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        enrollmentService.create(courseId, 1L);
+        Long anotherCourseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long cancelledId = enrollmentService.create(anotherCourseId, 1L);
+        enrollmentService.cancel(cancelledId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, EnrollmentStatus.CANCELLED, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(cancelledId);
+    }
+
+    @Test
+    void status가_WAITLISTED이면_대기열_신청_건만_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        enrollmentService.create(courseId, 2L);
+        Long waitlistedId = enrollmentService.create(courseId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, EnrollmentStatus.WAITLISTED, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(waitlistedId);
+    }
+
+    @Test
+    void 해당_status의_신청_건이_없으면_빈_목록이_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        enrollmentService.create(courseId, 1L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, EnrollmentStatus.CANCELLED, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).isEmpty();
+        assertThat(result.getTotalElements()).isZero();
+    }
+
+    @Test
+    void status_필터를_적용해도_본인_신청_건만_조회된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(10)).getId();
+        Long myEnrollmentId = enrollmentService.create(courseId, 1L);
+        enrollmentService.create(courseId, 2L);
+
+        // when
+        Page<EnrollmentResponse> result = enrollmentService.readMyList(1L, EnrollmentStatus.PENDING, PageRequest.of(0, 10));
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).id()).isEqualTo(myEnrollmentId);
     }
 
     // ---------- 크리에이터 수강생 목록 조회 ----------

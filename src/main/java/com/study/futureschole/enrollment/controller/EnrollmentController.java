@@ -1,6 +1,7 @@
 package com.study.futureschole.enrollment.controller;
 
 import com.study.futureschole.common.response.ApiResponse;
+import com.study.futureschole.enrollment.domain.EnrollmentStatus;
 import com.study.futureschole.enrollment.dto.EnrollmentCancelRequest;
 import com.study.futureschole.enrollment.dto.EnrollmentCreateRequest;
 import com.study.futureschole.enrollment.dto.EnrollmentResponse;
@@ -56,12 +57,13 @@ public class EnrollmentController {
         return ApiResponse.success(null);
     }
 
-    @Operation(summary = "내 수강 신청 목록 조회", description = "특정 유저의 수강 신청 목록을 조회합니다.")
+    @Operation(summary = "내 수강 신청 목록 조회", description = "특정 유저의 수강 신청 목록을 조회합니다. status 파라미터로 특정 상태의 신청 건만 필터링할 수 있습니다.")
     @GetMapping
     public ApiResponse<Page<EnrollmentResponse>> readMyList(
             @RequestParam Long userId,
+            @RequestParam(required = false) EnrollmentStatus status,
             // id로 최신순 정렬을 기본값으로 삼는다
             @ParameterObject @PageableDefault(size = 10, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return ApiResponse.success(enrollmentService.readMyList(userId, pageable));
+        return ApiResponse.success(enrollmentService.readMyList(userId, status, pageable));
     }
 }
