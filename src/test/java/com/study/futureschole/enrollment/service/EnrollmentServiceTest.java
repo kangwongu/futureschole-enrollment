@@ -255,6 +255,23 @@ class EnrollmentServiceTest {
     }
 
     @Test
+    void CLOSED_상태의_강의에서_취소하면_대기자가_있어도_승격되지_않고_정원만_차감된다() {
+        // given
+        Long courseId = courseRepository.save(newOpenCourse(1)).getId();
+        Long pendingId = enrollmentService.create(courseId, 1L);
+        Long waitlistedId = enrollmentService.create(courseId, 2L);
+        courseRepository.findById(courseId).orElseThrow().close();
+
+        // when
+        enrollmentService.cancel(pendingId, 1L);
+
+        // then
+        assertThat(enrollmentRepository.findById(waitlistedId).orElseThrow().getStatus())
+                .isEqualTo(EnrollmentStatus.WAITLISTED);
+        assertThat(courseRepository.findById(courseId).orElseThrow().getCurrentCount()).isEqualTo(0);
+    }
+
+    @Test
     void WAITLISTED_상태의_신청을_취소하면_좌석_반환이나_승격이_일어나지_않는다() {
         // given
         Long courseId = courseRepository.save(newOpenCourse(1)).getId();

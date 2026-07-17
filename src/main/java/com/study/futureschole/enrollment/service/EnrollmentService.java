@@ -75,8 +75,10 @@ public class EnrollmentService {
         Course course = courseRepository.findByIdForUpdate(courseId)
                 .orElseThrow(() -> new EntityNotFoundException("강의를 찾을 수 없습니다: " + courseId));
 
-        // 대기열 1순위 조회
-        Optional<Enrollment> candidate = enrollmentRepository.findFirstByCourseIdAndStatusOrderByIdAsc(courseId, EnrollmentStatus.WAITLISTED);
+        // 강의가 OPEN일 때만 대기열 1순위를 조회한다 — CLOSED면 승격시켜도 결제(confirm)가 막혀 좌석이 낭비되므로 승격하지 않는다
+        Optional<Enrollment> candidate = course.isOpen()
+                ? enrollmentRepository.findFirstByCourseIdAndStatusOrderByIdAsc(courseId, EnrollmentStatus.WAITLISTED)
+                : Optional.empty();
 
         // 해당 강의에 대기자가 있다면 승격, 없다면 수강 인원 차감
         if (candidate.isPresent()) {
