@@ -90,4 +90,18 @@ class PaymentServiceTest {
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .hasMessage("PENDING 상태에서만 확정할 수 있습니다");
     }
+
+    @Test
+    void 강의가_CLOSED된_이후_PENDING_신청건의_결제를_확정하려_하면_InvalidStateTransitionException이_발생한다() {
+        // given
+        Long enrollmentId = createPendingEnrollment(1L);
+        Enrollment enrollment = enrollmentRepository.findById(enrollmentId).orElseThrow();
+        Course course = courseRepository.findById(enrollment.getCourseId()).orElseThrow();
+        course.close();
+
+        // when & then
+        assertThatThrownBy(() -> paymentService.confirmPayment(enrollmentId, 1L))
+                .isInstanceOf(InvalidStateTransitionException.class)
+                .hasMessage("모집 중인 강의가 아닙니다");
+    }
 }
